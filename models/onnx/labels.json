@@ -1,0 +1,32 @@
+{
+  "intents": [
+    "summarize",
+    "rewrite_polish",
+    "explain_code",
+    "translate_en_ja",
+    "extract_tasks",
+    "troubleshoot",
+    "visual_qa",
+    "general_chat"
+  ],
+  "sensitivities": [
+    "public",
+    "private",
+    "sensitive_pii"
+  ],
+  "ink_gestures": [
+    "circle_highlight",
+    "crossout_delete",
+    "arrow_connect",
+    "checkmark_ok",
+    "question_explain",
+    "table_grid",
+    "freehand_note"
+  ],
+  "audio_classes": [
+    "silence",
+    "ambient_noise",
+    "speech"
+  ],
+  "max_seq_len": 48
+}

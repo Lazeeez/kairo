@@ -1,0 +1,47 @@
+name: Kairo CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  dotnet-build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore & Build Kairo Solution
+        run: dotnet build Kairo.sln -c Release
+
+      - name: Run xUnit Unit & Routing/Privacy Tests
+        run: dotnet test tests/Kairo.Tests/Kairo.Tests.csproj -c Release --no-build --verbosity normal
+
+  python-model-and-regression-gates:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxruntime onnxscript numpy psutil matplotlib pytest requests
+
+      - name: Export & Quantize Helper ONNX Models (CI Fast Check)
+        run: |
+          python -c "import python.setup_models as s; e1, v = s.build_intent_router(); e2 = s.build_ink_cnn(); e3 = s.build_audio_vad(); e4 = s.build_vision_resnet(); import json; (s.ONNX_DIR/'vocab.json').write_text(json.dumps(v)); (s.ONNX_DIR/'labels.json').write_text(json.dumps({'intents':s.INTENT_LABELS,'sensitivities':s.SENSITIVITY_LABELS,'ink_gestures':s.INK_LABELS,'audio_classes':s.AUDIO_LABELS,'max_seq_len':s.MAX_SEQ_LEN})); (s.MODELS_DIR/'manifest.json').write_text(json.dumps({'schema_version':'1.0.0','catalog_version':'ci','vocab_file':'onnx/vocab.json','labels_file':'onnx/labels.json','models':e1+e2+e3+e4}, indent=2))"
+
+      - name: Run Pytest Quantization & Latency SLO Gates
+        run: pytest python/test_regression.py -v

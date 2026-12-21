@@ -1,0 +1,57 @@
+{
+  "epzero_version": "1.4.0",
+  "simd_level": "avx2",
+  "machine": "13th Gen Intel(R) Core(TM) i5-13420H/avx2",
+  "dim": 384,
+  "top_k": 10,
+  "results": [
+    {
+      "chunks": 500,
+      "dim": 384,
+      "flat_mean_ms": 0.015,
+      "flat_p95_ms": 0.017,
+      "epzero_mean_ms": 0.022,
+      "epzero_p95_ms": 0.041,
+      "epzero_qps": 45498.0,
+      "epzero_build_ms": 243.8,
+      "recall_at_10": 0.91,
+      "speedup_x": 0.7
+    },
+    {
+      "chunks": 2500,
+      "dim": 384,
+      "flat_mean_ms": 0.113,
+      "flat_p95_ms": 0.136,
+      "epzero_mean_ms": 0.056,
+      "epzero_p95_ms": 0.061,
+      "epzero_qps": 17916.0,
+      "epzero_build_ms": 2192.0,
+      "recall_at_10": 0.878,
+      "speedup_x": 2.02
+    },
+    {
+      "chunks": 10000,
+      "dim": 384,
+      "flat_mean_ms": 0.257,
+      "flat_p95_ms": 0.347,
+      "epzero_mean_ms": 0.196,
+      "epzero_p95_ms": 0.214,
+      "epzero_qps": 5097.6,
+      "epzero_build_ms": 3083.7,
+      "recall_at_10": 0.942,
+      "speedup_x": 1.31
+    },
+    {
+      "chunks": 25000,
+      "dim": 384,
+      "flat_mean_ms": 0.78,
+      "flat_p95_ms": 0.906,
+      "epzero_mean_ms": 0.545,
+      "epzero_p95_ms": 0.624,
+      "epzero_qps": 1836.1,
+      "epzero_build_ms": 7639.3,
+      "recall_at_10": 0.943,
+      "speedup_x": 1.43
+    }
+  ]
+}

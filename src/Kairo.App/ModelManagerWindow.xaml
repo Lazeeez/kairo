@@ -1,0 +1,65 @@
+<Window x:Class="Kairo.App.ModelManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Kairo — On-Device Model Manager &amp; Integrity Center"
+        Width="740" Height="500"
+        WindowStartupLocation="CenterOwner"
+        Background="#0E1117"
+        Foreground="#F3F4F6">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="On-Device Model Catalog &amp; Cryptographic Verification" FontSize="16" FontWeight="Bold" Foreground="#F9FAFB"/>
+                <TextBlock x:Name="SignatureStatusText" Text="Checking ECDSA P-256 signature..." FontSize="12" Foreground="#5EEAD4" Margin="0,3,0,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Content="Verify ECDSA + SHA-256" Style="{StaticResource PillButton}" Click="VerifyAll_Click"/>
+                <Button Content="Rollback Manifest" Style="{StaticResource PillButton}" Click="Rollback_Click" Margin="0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <TextBlock Grid.Row="1" x:Name="CatalogMetaText" Foreground="#9CA3AF" FontSize="11.5" Margin="0,0,0,8"/>
+
+        <DataGrid Grid.Row="2" x:Name="ModelsGrid"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  Background="#161B22"
+                  Foreground="#E5E7EB"
+                  RowBackground="#161B22"
+                  AlternatingRowBackground="#11161E"
+                  GridLinesVisibility="Horizontal"
+                  HorizontalGridLinesBrush="#262C36"
+                  BorderBrush="#2D3646"
+                  HeadersVisibility="Column">
+            <DataGrid.ColumnHeaderStyle>
+                <Style TargetType="DataGridColumnHeader">
+                    <Setter Property="Background" Value="#1E2530"/>
+                    <Setter Property="Foreground" Value="#CBD5E1"/>
+                    <Setter Property="Padding" Value="8,6"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="FontSize" Value="11.5"/>
+                </Style>
+            </DataGrid.ColumnHeaderStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Model ID" Binding="{Binding Id}" Width="195"/>
+                <DataGridTextColumn Header="Precision" Binding="{Binding Precision}" Width="80"/>
+                <DataGridTextColumn Header="Size (MB)" Binding="{Binding SizeMb}" Width="75"/>
+                <DataGridTextColumn Header="Target Silicon" Binding="{Binding TargetSilicon}" Width="175"/>
+                <DataGridTextColumn Header="Integrity" Binding="{Binding Status}" Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock x:Name="FooterMsg" Foreground="#9CA3AF" FontSize="11.5" VerticalAlignment="Center"
+                       Text="Zero-Python C# verification &amp; atomic manifest rollback ready."/>
+            <Button Content="Close" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Click="Close_Click" Margin="0"/>
+        </DockPanel>
+    </Grid>
+</Window>

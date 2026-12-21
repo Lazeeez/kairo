@@ -1,0 +1,387 @@
+{
+  "schema_version": "1.0.0",
+  "catalog_version": "3.0.0",
+  "generated_utc": "2026-12-21T01:17:43.591148+00:00",
+  "vocab_file": "onnx/vocab.json",
+  "vocab_sha256": "781f78510a9fa5fcb6f11ecbff8e6cc511973925e8aee0df39278b912b52ebc4",
+  "labels_file": "onnx/labels.json",
+  "labels_sha256": "bb1b6fd3bec8ce3175aabc74a1d5c647bd26bf739af3c1aa44ac0db52ce345a5",
+  "models": [
+    {
+      "id": "intent-router-fp32",
+      "family": "intent_router",
+      "version": "1.0.0",
+      "precision": "FP32",
+      "file": "onnx/intent_router_fp32.onnx",
+      "sha256": "e6305c31cb915fe5b028252fbdd91798c86ed8bad93ba07ae36a723305cf6e25",
+      "size_bytes": 1316564,
+      "preferred_ep": "DirectML",
+      "fallback_model_id": "intent-router-int8",
+      "slo_p95_latency_ms": 20.0,
+      "slo_max_ram_mb": 120.0,
+      "metrics": {
+        "intent_accuracy": 1.0,
+        "sensitivity_accuracy": 0.9965
+      },
+      "target_arch": [
+        "x64-dml",
+        "x64-cpu"
+      ]
+    },
+    {
+      "id": "intent-router-int8",
+      "family": "intent_router",
+      "version": "1.0.0",
+      "precision": "INT8",
+      "file": "onnx/intent_router_int8.onnx",
+      "sha256": "7cbd79b540dcb62a78d5c6472ac01410531f4792c906affdea51413ce8b7e970",
+      "size_bytes": 434863,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 12.0,
+      "slo_max_ram_mb": 60.0,
+      "metrics": {
+        "intent_accuracy": 1.0,
+        "sensitivity_accuracy": 0.9965
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "ink-gesture-fp32",
+      "family": "ink_gesture",
+      "version": "1.0.0",
+      "precision": "FP32",
+      "file": "onnx/ink_gesture_fp32.onnx",
+      "sha256": "a241e36f2ae229eef5b06ebf0de3b4ce2186766acc7f861fcd58edeb83c5018b",
+      "size_bytes": 688793,
+      "preferred_ep": "DirectML",
+      "fallback_model_id": "ink-gesture-int8",
+      "slo_p95_latency_ms": 10.0,
+      "slo_max_ram_mb": 48.0,
+      "metrics": {
+        "accuracy": 1.0
+      },
+      "target_arch": [
+        "x64-dml",
+        "x64-cpu"
+      ]
+    },
+    {
+      "id": "ink-gesture-int8",
+      "family": "ink_gesture",
+      "version": "1.0.0",
+      "precision": "INT8",
+      "file": "onnx/ink_gesture_int8.onnx",
+      "sha256": "bb6988abefffe09ef24b4d707577619994d8f48b1b9cba4809aecf8ec3470d78",
+      "size_bytes": 182336,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 6.0,
+      "slo_max_ram_mb": 32.0,
+      "metrics": {
+        "accuracy": 1.0
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "audio-vad-fp32",
+      "family": "audio_vad",
+      "version": "1.0.0",
+      "precision": "FP32",
+      "file": "onnx/audio_vad_fp32.onnx",
+      "sha256": "d1598645e7ebf7d0eaf5289a6e5cbf62bf7574cf539b920847135123868a5571",
+      "size_bytes": 96233,
+      "preferred_ep": "CPU",
+      "fallback_model_id": "audio-vad-int8",
+      "slo_p95_latency_ms": 8.0,
+      "slo_max_ram_mb": 32.0,
+      "metrics": {
+        "accuracy": 1.0
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "audio-vad-int8",
+      "family": "audio_vad",
+      "version": "1.0.0",
+      "precision": "INT8",
+      "file": "onnx/audio_vad_int8.onnx",
+      "sha256": "efd224e749a7d5ce356ff1d867fe7e4cf432868eda18b405ea78ac3fc55316ee",
+      "size_bytes": 31806,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 5.0,
+      "slo_max_ram_mb": 24.0,
+      "metrics": {
+        "accuracy": 1.0
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "vision-resnet18-fp32",
+      "family": "vision_scene",
+      "version": "1.0.0",
+      "precision": "FP32",
+      "file": "onnx/vision_resnet18_fp32.onnx",
+      "sha256": "15013ffdf5c5775629ed4d49c98383be578333b43a7bb23c077357495b579e66",
+      "size_bytes": 46748586,
+      "preferred_ep": "DirectML",
+      "fallback_model_id": "vision-resnet18-int8",
+      "slo_p95_latency_ms": 50.0,
+      "slo_max_ram_mb": 260.0,
+      "metrics": {
+        "fp32_int8_cosine_sim": 0.9937
+      },
+      "target_arch": [
+        "x64-dml",
+        "x64-cpu"
+      ]
+    },
+    {
+      "id": "vision-resnet18-int8",
+      "family": "vision_scene",
+      "version": "1.0.0",
+      "precision": "INT8",
+      "file": "onnx/vision_resnet18_int8.onnx",
+      "sha256": "f4508461e8952a3f0da715fe59da3eb0ebd940103393d17f418419997df8390c",
+      "size_bytes": 11745092,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 40.0,
+      "slo_max_ram_mb": 160.0,
+      "metrics": {
+        "fp32_int8_cosine_sim": 0.9937
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "qwen2.5-1.5b-int4-dml",
+      "family": "local_llm",
+      "version": "2.5.0",
+      "precision": "INT4-DML",
+      "file": "qwen2.5-1.5b-directml-int4/model.onnx",
+      "directory": "qwen2.5-1.5b-directml-int4",
+      "sha256": "09d14950e1e362ab5b3e783f1711af9c81793acb2646f30f63effdaae77a11bc",
+      "weights_sha256": "6f13389c8f11c0deb0ba855aa5e6450326312576b8bf10f60913f94451f0dfa3",
+      "size_bytes": 1344060859,
+      "preferred_ep": "DirectML",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 800.0,
+      "slo_max_ram_mb": 2000.0,
+      "metrics": {
+        "context_length": 32768,
+        "params_billions": 1.5,
+        "tier": "fast"
+      },
+      "target_arch": [
+        "x64-dml",
+        "x64-cpu"
+      ]
+    },
+    {
+      "id": "phi-4-mini-int4-dml",
+      "family": "local_llm",
+      "version": "4.0.0",
+      "precision": "INT4-RTN",
+      "file": "phi-4-mini-directml-int4/model.onnx",
+      "directory": "phi-4-mini-directml-int4",
+      "sha256": "f8ff300b85719f79f1c220c88575626c62cc772a228244a6b96031d1a8d25250",
+      "weights_sha256": "b32f38f9211040b01c1483759cef7a6cce28df9f83b6b8bb91a474575d559d0f",
+      "size_bytes": 3413481442,
+      "preferred_ep": "DirectML",
+      "fallback_model_id": "qwen2.5-1.5b-int4-dml",
+      "slo_p95_latency_ms": 1500.0,
+      "slo_max_ram_mb": 4200.0,
+      "metrics": {
+        "context_length": 131072,
+        "params_billions": 3.8,
+        "tier": "smart"
+      },
+      "target_arch": [
+        "x64-dml",
+        "x64-cpu"
+      ]
+    },
+    {
+      "id": "whisper-base-multilingual",
+      "family": "speech_asr",
+      "version": "1.0.0",
+      "precision": "FP16/GGML",
+      "file": "whisper/ggml-base.bin",
+      "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+      "size_bytes": 147951465,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 1200.0,
+      "slo_max_ram_mb": 320.0,
+      "metrics": {
+        "languages": "multilingual (EN/JA+97)"
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "silero-vad-v5",
+      "family": "silero_vad",
+      "version": "5.0.0",
+      "precision": "FP32",
+      "file": "onnx/silero_vad_v5.onnx",
+      "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+      "size_bytes": 2204103,
+      "preferred_ep": "CPU",
+      "fallback_model_id": "audio-vad-int8",
+      "slo_p95_latency_ms": 5.0,
+      "slo_max_ram_mb": 24.0,
+      "metrics": {
+        "pretrained": true,
+        "sample_rate": 16000,
+        "window_samples": 512
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "clip-vit-b32-vision-int8",
+      "family": "clip_vision",
+      "version": "1.0.0",
+      "precision": "INT8",
+      "file": "onnx/clip_vit_b32_vision_int8.onnx",
+      "sha256": "b95448754a6ae56964ec80c570c80bb9863787ee85f51b664abed8c0e5f22a7a",
+      "size_bytes": 88648915,
+      "preferred_ep": "CPU",
+      "fallback_model_id": "vision-resnet18-int8",
+      "slo_p95_latency_ms": 95.0,
+      "slo_max_ram_mb": 220.0,
+      "metrics": {
+        "pretrained": true,
+        "concepts": 22,
+        "embedding_dim": 512
+      },
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ]
+    },
+    {
+      "id": "mbert-ner-uint8",
+      "family": "pii_ner",
+      "version": "1.0.0",
+      "precision": "QUInt8",
+      "file": "onnx/mbert_ner_uint8.onnx",
+      "sha256": "d40fa71192abfa38e5e4704fc9933334397ba5a01c74337462b35a2a234c7379",
+      "size_bytes": 178029450,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 80.0,
+      "slo_max_ram_mb": 340.0,
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ],
+      "metrics": {
+        "pretrained": true,
+        "languages": "multilingual (EN/JA/10+)",
+        "entities": [
+          "PER",
+          "ORG",
+          "LOC"
+        ]
+      }
+    },
+    {
+      "id": "vit-gpt2-encoder-q8",
+      "family": "vlm_encoder",
+      "version": "1.0.0",
+      "precision": "QUInt8",
+      "file": "onnx/vit_gpt2_encoder_q8.onnx",
+      "sha256": "6f6e2e27c11303cf533682184543333e7ecb930a734197a0272a1e408aba2766",
+      "size_bytes": 87453213,
+      "preferred_ep": "CPU",
+      "fallback_model_id": "clip-vit-b32-vision-int8",
+      "slo_p95_latency_ms": 140.0,
+      "slo_max_ram_mb": 260.0,
+      "target_arch": [
+        "x64-cpu",
+        "x64-dml",
+        "arm64-qnn"
+      ],
+      "metrics": {
+        "pretrained": true,
+        "architecture": "ViT-B/16"
+      }
+    },
+    {
+      "id": "vit-gpt2-decoder-q8",
+      "family": "vlm_decoder",
+      "version": "1.0.0",
+      "precision": "QUInt8",
+      "file": "onnx/vit_gpt2_decoder_q8.onnx",
+      "sha256": "4cd3a527b1acd9893dec2ef8f02b5e759c0365e365976a2f44313c6095a8a256",
+      "size_bytes": 156278186,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 450.0,
+      "slo_max_ram_mb": 380.0,
+      "target_arch": [
+        "x64-cpu",
+        "x64-dml",
+        "arm64-qnn"
+      ],
+      "metrics": {
+        "pretrained": true,
+        "architecture": "GPT-2 Caption Decoder"
+      }
+    },
+    {
+      "id": "multilingual-e5-small-uint8",
+      "family": "rag_embedding",
+      "version": "1.0.0",
+      "precision": "QUInt8",
+      "file": "onnx/multilingual_e5_small_uint8.onnx",
+      "sha256": "ee13574a23e4384619a172d4c0c8c6b825528fde30258c56130d5e3efcc9c8f1",
+      "size_bytes": 118054630,
+      "preferred_ep": "CPU",
+      "fallback_model_id": null,
+      "slo_p95_latency_ms": 60.0,
+      "slo_max_ram_mb": 260.0,
+      "target_arch": [
+        "x64-cpu",
+        "x64-openvino",
+        "arm64-qnn"
+      ],
+      "metrics": {
+        "pretrained": true,
+        "embedding_dim": 384,
+        "languages": "100+ (EN/JA)"
+      }
+    }
+  ]
+}

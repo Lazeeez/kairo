@@ -1,0 +1,25 @@
+<#
+.SYNOPSIS
+    Launches Kairo cleanly for daily use: starts Kairo.Daemon in background (if not already running)
+    and opens the Kairo floating command bar (Ctrl+Shift+Space).
+#>
+$ErrorActionPreference = "Stop"
+$root = $PSScriptRoot
+$daemonExe = Join-Path $root "src\Kairo.Daemon\bin\Release\net8.0-windows10.0.19041.0\Kairo.Daemon.exe"
+$appExe    = Join-Path $root "src\Kairo.App\bin\Release\net8.0-windows10.0.19041.0\Kairo.App.exe"
+
+if (-not (Test-Path $appExe)) {
+    Write-Host "Building Kairo in Release mode first..."
+    $dotnet = if (Test-Path "$env:USERPROFILE\.dotnet\dotnet.exe") { "$env:USERPROFILE\.dotnet\dotnet.exe" } else { "dotnet" }
+    & $dotnet build (Join-Path $root "Kairo.sln") -c Release
+}
+
+$runningDaemon = Get-Process -Name "Kairo.Daemon" -ErrorAction SilentlyContinue
+if (-not $runningDaemon -and (Test-Path $daemonExe)) {
+    Write-Host "Starting Kairo.Daemon (warm ONNX DirectML background service)..."
+    Start-Process -FilePath $daemonExe -WorkingDirectory $root -WindowStyle Hidden
+    Start-Sleep -Milliseconds 700
+}
+
+Write-Host "Launching Kairo Command Bar (Global Hotkey: Ctrl+Shift+Space)..."
+Start-Process -FilePath $appExe -WorkingDirectory $root

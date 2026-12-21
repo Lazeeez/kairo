@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppInstaller Uri="https://releases.kairo.local/Kairo.appinstaller"
+              Version="2.0.0.0"
+              xmlns="http://schemas.microsoft.com/appx/appinstaller/2018">
+  <MainPackage Name="Kairo.OnDeviceAI.CommandBar"
+               Publisher="CN=KairoDev"
+               Version="2.0.0.0"
+               ProcessorArchitecture="x64"
+               Uri="https://releases.kairo.local/Kairo_2.0.0.0_x64.msix" />
+  <UpdateSettings>
+    <OnLaunch HoursBetweenUpdateChecks="24" ShowPrompt="true" UpdateBlocksActivation="false" />
+    <AutomaticBackgroundTask />
+    <ForceUpdateFromAnyVersion>true</ForceUpdateFromAnyVersion>
+  </UpdateSettings>
+</AppInstaller>

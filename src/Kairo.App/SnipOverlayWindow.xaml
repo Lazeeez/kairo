@@ -1,0 +1,26 @@
+<Window x:Class="Kairo.App.SnipOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="#55090D16"
+        Topmost="True"
+        ShowInTaskbar="False"
+        Cursor="Cross"
+        KeyDown="Window_KeyDown"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown"
+        MouseMove="Window_MouseMove"
+        MouseLeftButtonUp="Window_MouseLeftButtonUp">
+    <Canvas x:Name="OverlayCanvas">
+        <Border Background="#DD111827" CornerRadius="10" Padding="14,8" Canvas.Left="24" Canvas.Top="24"
+                BorderBrush="#6366F1" BorderThickness="1">
+            <TextBlock Text="Drag to select any screen region for local OCR + Vision analysis  •  Press ESC to cancel"
+                       Foreground="#F3F4F6" FontSize="13" FontWeight="SemiBold"/>
+        </Border>
+        <Rectangle x:Name="SelectionRect"
+                   Stroke="#14B8A6"
+                   StrokeThickness="2"
+                   Fill="#2214B8A6"
+                   Visibility="Collapsed"/>
+    </Canvas>
+</Window>

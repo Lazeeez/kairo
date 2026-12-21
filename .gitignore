@@ -1,0 +1,33 @@
+# Build artifacts
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+
+# Large model weights (reproducible via `python python/setup_models.py`)
+models/phi-3.5-mini-int4/
+models/phi-3-mini-directml-int4/
+models/phi-4-mini-directml-int4/
+models/qwen2.5-1.5b-directml-int4/
+models/whisper/
+models/onnx/*.onnx
+models/onnx/me5_vocab.json
+models/onnx/mbert_ner_vocab.txt
+models/onnx/vit_gpt2_vocab.json
+models/onnx/clip_visual_concepts.json
+models/signing_private.pem
+*.part
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Local logs, traces, vector stores & diagnostic zips
+*.jsonl
+*.etl
+.epzero_store/
+kairo-diagnostics*.zip
