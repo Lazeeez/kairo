@@ -154,18 +154,43 @@ switch (cmd)
                 });
             }
 
-            // 2. Smart Tier: Phi-4-mini-instruct 3.8B INT4 DirectML
+            // 2. Smart Tier: Qwen3-4B INT4 DirectML
             if (pipeline.Slm.ModelExists(LocalSlmEngine.SmartModelId))
             {
-                Console.WriteLine("\nBenchmarking Smart Tier: Phi-4-mini-instruct 3.8B INT4 (DirectML GPU)...");
+                Console.WriteLine("\nBenchmarking Smart Tier: Qwen3-4B INT4 (DirectML GPU)...");
                 _ = await pipeline.Slm.GenerateAsync(LocalSlmEngine.SmartModelId, "You are concise.", "Say ready.", preferDirectMl: true, maxNewTokens: 8);
                 foreach (var (tag, p) in prompts)
                 {
                     var r = await pipeline.Slm.GenerateAsync(LocalSlmEngine.SmartModelId, "You are Kairo, a concise Windows AI assistant.", p, preferDirectMl: true, maxNewTokens: 96);
+                    Console.WriteLine($"  [Qwen3-4B | {r.Provider}] ({tag}) TTFT={r.TtftMs:F1}ms | {r.TokensPerSecond:F1} tok/s | {r.GeneratedTokens} tok | Total={r.TotalMs:F1}ms");
+                    llmRuns.Add(new
+                    {
+                        tier = "Smart (Qwen3-4B)",
+                        task = tag,
+                        modelId = r.ModelId,
+                        provider = r.Provider,
+                        promptTokens = r.PromptTokens,
+                        generatedTokens = r.GeneratedTokens,
+                        ttftMs = r.TtftMs,
+                        totalMs = r.TotalMs,
+                        tokensPerSecond = r.TokensPerSecond,
+                        sampleOutput = r.Text.Length > 200 ? r.Text[..200] + "..." : r.Text
+                    });
+                }
+            }
+
+            // 3. Alt Smart Tier: Phi-4-mini-instruct 3.8B INT4 DirectML
+            if (pipeline.Slm.ModelExists(LocalSlmEngine.Phi4ModelId))
+            {
+                Console.WriteLine("\nBenchmarking Alt Smart Tier: Phi-4-mini-instruct 3.8B INT4 (DirectML GPU)...");
+                _ = await pipeline.Slm.GenerateAsync(LocalSlmEngine.Phi4ModelId, "You are concise.", "Say ready.", preferDirectMl: true, maxNewTokens: 8);
+                foreach (var (tag, p) in prompts)
+                {
+                    var r = await pipeline.Slm.GenerateAsync(LocalSlmEngine.Phi4ModelId, "You are Kairo, a concise Windows AI assistant.", p, preferDirectMl: true, maxNewTokens: 96);
                     Console.WriteLine($"  [Phi-4-mini | {r.Provider}] ({tag}) TTFT={r.TtftMs:F1}ms | {r.TokensPerSecond:F1} tok/s | {r.GeneratedTokens} tok | Total={r.TotalMs:F1}ms");
                     llmRuns.Add(new
                     {
-                        tier = "Smart (Phi-4-mini 3.8B)",
+                        tier = "Alt Smart (Phi-4-mini 3.8B)",
                         task = tag,
                         modelId = r.ModelId,
                         provider = r.Provider,
@@ -295,10 +320,12 @@ switch (cmd)
 
             Usage:
               kairo probe                  Inspect Windows hardware, DXGI VRAM, NVML thermals, Fullscreen/Game state & OCR
-              kairo verify [--full]        Verify ECDSA P-256 signature & SHA-256 integrity of all 17 models
-              kairo ask [--fast|--smart]   Run streaming local Qwen2.5-1.5B / Phi-4-mini inference with routing & privacy telemetry
+              kairo verify [--full]        Verify ECDSA P-256 signature & SHA-256 integrity of all 18 signed models
+              kairo ask [--fast|--smart|--phi4] <prompt>
+                                           Run streaming local Qwen2.5-1.5B / Qwen3-4B / Phi-4-mini inference (add /think for Qwen3 CoT)
               kairo bench [--out path.json] [--no-llm]
-                                           Benchmark ONNX CPU FP32/INT8 vs DirectML GPU + Dual-SLM TTFT & tok/s
+                                           Benchmark ONNX CPU FP32/INT8 vs DirectML GPU + Tri-SLM TTFT & tok/s
+              kairo bench-kv               Measure DirectML vs CPU Continuous KV-Cache (RewindTo) multi-turn TTFT speedup
               kairo rag-health             Inspect Epzero C++20 HNSW+BM25+WAL store health and indexed sources
               kairo rag-ingest <path>      Incrementally index PDF/code/markdown files or folders into Epzero
               kairo rag-ask <question>     Hybrid HNSW+BM25 RAG search & grounded streaming answer

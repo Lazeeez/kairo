@@ -1,4 +1,4 @@
-# Kairo — Local-First Multimodal AI Command Bar for Windows (v4.0)
+# Kairo — Local-First Multimodal AI Command Bar for Windows (v4.1)
 
 [日本語 README](README.ja.md) | [Interactive Showcase Report (HTML)](docs/KAIRO_SHOWCASE_REPORT.html) | [Architecture](docs/ARCHITECTURE.md) | [Benchmarks](docs/BENCHMARKS.md) | [Quality Eval](docs/EVALUATION.md) | [Privacy & Security](docs/PRIVACY_SECURITY.md)
 
@@ -43,8 +43,8 @@
 | **ResNet-18 Vision (INT8)** | `CPUExecutionProvider` (i5-13420H) | **18.7 ms P95** (`11.2 MB`) | **4× smaller** than FP32 (`0.9937` cosine sim) |
 | **Intent & Privacy Router (INT8)** | `CPUExecutionProvider` (i5-13420H) | **0.41 ms P95** (`0.41 MB`) | **4.3× faster** on CPU than GPU due to launch overhead |
 | **Ink Gesture CNN** | `CPUExecutionProvider` (i5-13420H) | **0.09 ms P95** (`0.66 MB`) | Sub-millisecond stylus feedback |
-
 | **Epzero C++20 Hybrid Vector DB (25K chunks)** | AVX2 SIMD HNSW + BM25 + WAL | **0.62 ms P95** (**94.3% R@10**) | Crash-safe CRC32C WAL; 1.4–2.0× faster than BLAS scan |
+| **CPU/Battery Multi-Turn KV-Cache (`RewindTo`)** | `CPUExecutionProvider` (i5-13420H) | **406 ms TTFT** (**8.56× faster**) | Drops follow-up TTFT from 3,477 ms → 406 ms on battery |
 
 ![Phi-3 DirectML Performance](docs/assets/phi3_directml_performance.png)
 ![Epzero C++20 RAG Benchmark](docs/assets/epzero_rag_benchmark.png)
@@ -55,32 +55,35 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the complete profiling methodol
 
 ## Quick Start
 
-### 1. Setup Local Models (One-Time)
-Trains/exports the 8 ONNX helper models (FP32 + INT8) and downloads **Phi-3-mini-4k INT4 DirectML** (~2.1 GB) + **Whisper Base Multilingual** (~148 MB) with SHA-256 verification:
+### 1. One-Command First-Run Setup
+Installs `epzero` C++20 + Python tooling, provisions & ECDSA-signs all **18 local models** (`Qwen2.5-1.5B`, `Qwen3-4B`, `Phi-4-mini`, `Whisper Base`, `Silero VAD v5`, `CLIP ViT-B/32`, `mBERT NER`, `ViT-GPT2`, `Multilingual E5-Small`, and helper ONNX classifiers), builds Release, and runs tests:
 
 ```powershell
-python python\setup_models.py
+.\Setup-Kairo.ps1
 ```
 
-### 2. Build & Launch Kairo Daily Driver
+### 2. Launch Kairo Daily Driver
 ```powershell
 .\Launch-Kairo.ps1
 ```
-Press **`Ctrl+Shift+Space`** from any app to summon Kairo! Click **Inspector** in the header to view live hardware telemetry, hybrid routing receipts, policy/battery simulation, and diagnostics export.
+- **`Ctrl+Shift+Space`**: Summon/hide the floating Kairo command bar from any Windows app.
+- **`Ctrl+Shift+J`**: Instant in-place EN ↔ JA translation of highlighted text in any app.
+- Click **Inspector** to view live NVML thermals, DXGI VRAM, fullscreen/game state, Epzero backend health, throughput sparklines, and `/ Studio`.
 
 ### 3. Developer CLI & Tests
 ```powershell
-# Probe local Windows GPU (DXGI), RAM, Battery, and installed OCR languages
+# Probe local Windows GPU (DXGI), NVML thermals, Fullscreen state, RAM, Battery, and OCR packs
 .\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe probe
 
-# Verify SHA-256 integrity of all 10 models in models/manifest.json
+# Verify ECDSA P-256 signature & SHA-256 integrity of all 18 signed models
 .\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe verify
 
-# Run a streaming local Phi-3 prompt from the terminal
-.\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe ask "Explain Named Pipes vs TCP on Windows in 3 bullets"
+# Run streaming local inference (--fast Qwen2.5-1.5B | --smart Qwen3-4B | --phi4 Phi-4-mini)
+.\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe ask --smart "Explain Named Pipes vs TCP on Windows in 3 bullets"
 
-# Run full DirectML vs CPU hardware benchmarks
+# Run full DirectML vs CPU hardware & KV-cache benchmarks
 .\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe bench --out eval\results\csharp_directml_bench.json
+.\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe bench-kv
 
 # Inspect Epzero C++20 HNSW+BM25+WAL vector store health & indexed sources
 .\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe rag-health

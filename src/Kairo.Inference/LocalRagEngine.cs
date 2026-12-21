@@ -311,7 +311,7 @@ public sealed class LocalRagEngine : IDisposable
         // Multilingual E5-Small embeddings are anisotropic (unrelated pairs ~0.74-0.80, matches >=0.815).
         // Gate strictly so unrelated general questions never inject spurious local documents.
         var filtered = rawHits
-            .Where(h => h.Similarity >= minSimilarity || (h.RrfScore >= 0.030 && h.Similarity >= 0.78))
+            .Where(h => h.Similarity >= minSimilarity || (h.RrfScore >= 0.032 && h.Similarity >= 0.805))
             .Take(topK)
             .ToList();
 

@@ -293,8 +293,9 @@ public sealed class OnnxInferenceIntegrationTests
     public void OnnxHelpers_RunRealIntentInkAudioVisionInferenceAndVerifyCatalog()
     {
         string modelsRoot = ModelCatalog.ResolveModelsRoot();
-        if (!File.Exists(Path.Combine(modelsRoot, "manifest.json")))
-            return; // Skip cleanly if models haven't been generated yet
+        if (!File.Exists(Path.Combine(modelsRoot, "manifest.json")) ||
+            !File.Exists(Path.Combine(modelsRoot, "onnx", "intent_router_fp32.onnx")))
+            return; // Skip cleanly on fresh CI checkouts where large ONNX weights aren't provisioned yet
 
         using var catalog = new ModelCatalog(modelsRoot);
         var helpers = new OnnxHelperEngine(catalog);

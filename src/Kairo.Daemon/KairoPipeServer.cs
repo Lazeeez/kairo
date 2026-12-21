@@ -243,7 +243,7 @@ public sealed class KairoPipeServer : BackgroundService
     }
 
     private DaemonStatus BuildStatus() => new(
-        Version: "4.0.0",
+        Version: "4.1.0",
         CatalogVersion: _pipeline.Catalog.Manifest.CatalogVersion,
         StartedAtUtc: _startedAt,
         RequestsServed: Interlocked.Read(ref _requestsServed),

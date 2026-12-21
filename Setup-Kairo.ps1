@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     One-command first-run bootstrapper for Kairo v4.0 on Windows 11.
 .DESCRIPTION
@@ -16,7 +16,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RepoRoot
 
-Write-Host "`n=== Kairo v4.0 — Windows On-Device AI Setup ===" -ForegroundColor Cyan
+Write-Host "`n=== Kairo v4.1 — Windows On-Device AI Setup ===" -ForegroundColor Cyan
 
 # 1. Locate .NET 8 SDK
 $dotnet = "dotnet"
@@ -30,14 +30,15 @@ Write-Host "[2/4] Ensuring Python packages (epzero, numpy, pytest, onnxruntime).
 python -m pip install --quiet --upgrade epzero numpy pytest
 
 # 3. Verify or provision local models
-if (-not $SkipModelDownload -and -not (Test-Path "models\manifest.json")) {
-    Write-Host "[3/4] Provisioning local models (Qwen2.5-1.5B, Phi-4-mini, Whisper, CLIP, Silero VAD, mBERT NER, ViT-GPT2, E5-Small)..." -ForegroundColor Yellow
+if (-not $SkipModelDownload -and -not (Test-Path "models\qwen3-4b-directml-int4\model.onnx.data")) {
+    Write-Host "[3/4] Provisioning all 18 local models (Qwen2.5-1.5B, Qwen3-4B, Phi-4-mini, Whisper, CLIP, Silero VAD, mBERT NER, ViT-GPT2, E5-Small)..." -ForegroundColor Yellow
     python python\setup_models.py
     python python\upgrade_pretrained_and_sign.py
     python python\upgrade_phase_bc_models.py
     python python\upgrade_v3_rag_model.py
+    python python\upgrade_qwen3_model.py
 } else {
-    Write-Host "[3/4] Local model catalog detected (models\manifest.json)." -ForegroundColor Green
+    Write-Host "[3/4] Local model catalog detected (18 signed models ready)." -ForegroundColor Green
 }
 
 # 4. Build Release + Verify Tests + ECDSA P-256 Model Integrity
