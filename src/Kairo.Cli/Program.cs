@@ -38,7 +38,8 @@ switch (cmd)
         foreach (var a in args.Skip(1))
         {
             if (a == "--fast") tier = "Fast";
-            else if (a == "--smart") tier = "Smart";
+            else if (a == "--smart" || a == "--qwen3") tier = "Smart";
+            else if (a == "--phi4") tier = "Phi4";
             else if (a == "--json") jsonOut = true;
             else promptParts.Add(a);
         }

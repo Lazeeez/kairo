@@ -11,6 +11,7 @@ models/phi-3.5-mini-int4/
 models/phi-3-mini-directml-int4/
 models/phi-4-mini-directml-int4/
 models/qwen2.5-1.5b-directml-int4/
+models/qwen3-4b-directml-int4/
 models/whisper/
 models/onnx/*.onnx
 models/onnx/me5_vocab.json

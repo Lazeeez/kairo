@@ -2,7 +2,7 @@
 
 [日本語 README](README.ja.md) | [Interactive Showcase Report (HTML)](docs/KAIRO_SHOWCASE_REPORT.html) | [Architecture](docs/ARCHITECTURE.md) | [Benchmarks](docs/BENCHMARKS.md) | [Quality Eval](docs/EVALUATION.md) | [Privacy & Security](docs/PRIVACY_SECURITY.md)
 
-**Kairo** is a fast, privacy-first Windows 11 desktop AI assistant inspired by Spotlight and Raycast — powered by **ONNX Runtime + DirectML**, tiered **Qwen2.5-1.5B (Fast, up to 106.1 tok/s)** & **Phi-4-mini 3.8B (Smart, 55+ tok/s)** local SLMs, **[Epzero](https://epzero.dev) C++20 hybrid vector search (AVX2 HNSW + BM25 + CRC32C WAL)**, **local Whisper ASR**, and **Windows 11 built-in OCR (EN/JA)**. Press **`Ctrl+Shift+Space`** from any app to query indexed PDFs/code/meetings, summarize clipboard text, explain stack traces, translate English ↔ Japanese, dictate by voice, snip any screen region, or sketch pen gestures — **100% locally offline on a 6 GB laptop GPU**.
+**Kairo** is a fast, privacy-first Windows 11 desktop AI assistant inspired by Spotlight and Raycast — powered by **ONNX Runtime + DirectML**, tiered **Qwen2.5-1.5B (Fast, up to 106.1 tok/s)**, **Qwen3-4B (Smart, 2025 flagship, 44.6 tok/s + `/think`)**, & **Phi-4-mini 3.8B (55+ tok/s)** local SLMs, **[Epzero](https://epzero.dev) C++20 hybrid vector search (AVX2 HNSW + BM25 + CRC32C WAL)**, **local Whisper ASR**, and **Windows 11 built-in OCR (EN/JA)**. Press **`Ctrl+Shift+Space`** from any app to query indexed PDFs/code/meetings, summarize clipboard text, explain stack traces, translate English ↔ Japanese, dictate by voice, snip any screen region, or sketch pen gestures — **100% locally offline on a 6 GB laptop GPU**.
 
 ---
 
@@ -36,8 +36,9 @@
 
 | Workload | Runtime / Provider | Measured Speed / Latency | Notes |
 |---|---|---:|---|
-| **⚡ Fast Tier: Qwen2.5-1.5B INT4** | `DmlExecutionProvider` (RTX 4050) | **95.9 tok/s (103.7 peak)** · **139 ms TTFT** | **12.0× faster** than CPU (`8.0 tok/s`, `628 ms TTFT`); full reply in ~0.6 s |
-| **🧠 Smart Tier: Phi-4-mini 3.8B INT4** | `DmlExecutionProvider` (RTX 4050) | **54.9 tok/s (57.4 peak)** · **198 ms TTFT** | Microsoft 2025 flagship 3.8B (`o200k` EN/JA + strong C# coding) |
+| **⚡ Fast Tier: Qwen2.5-1.5B INT4** | `DmlExecutionProvider` (RTX 4050) | **95.9 tok/s (106.1 peak)** · **139 ms TTFT** | **12.0× faster** than CPU (`8.0 tok/s`, `628 ms TTFT`); full reply in ~0.6 s |
+| **🧠 Smart Tier: Qwen3-4B INT4 (2025)** | `DmlExecutionProvider` (RTX 4050) | **44.6 tok/s** · **3.05 GB INT4** | Zero `If`/`Loop` DirectML Graph Capture; instant answer + opt-in `/think` reasoning |
+| **🔬 Alt Smart: Phi-4-mini 3.8B INT4** | `DmlExecutionProvider` (RTX 4050) | **54.9 tok/s (57.4 peak)** · **198 ms TTFT** | Microsoft 3.8B (`o200k` EN/JA + strong C# coding) |
 | **ResNet-18 Vision** | `DmlExecutionProvider` (RTX 4050) | **20.8 ms P95** (`44.6 MB`) | Tight P50→P95 latency stability |
 | **ResNet-18 Vision (INT8)** | `CPUExecutionProvider` (i5-13420H) | **18.7 ms P95** (`11.2 MB`) | **4× smaller** than FP32 (`0.9937` cosine sim) |
 | **Intent & Privacy Router (INT8)** | `CPUExecutionProvider` (i5-13420H) | **0.41 ms P95** (`0.41 MB`) | **4.3× faster** on CPU than GPU due to launch overhead |

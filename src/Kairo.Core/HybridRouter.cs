@@ -220,6 +220,23 @@ public sealed class HybridRouter
             reason = "Tier: Fast (Qwen2.5-1.5B INT4) manually selected.";
             return "qwen2.5-1.5b-int4-dml";
         }
+        if (string.Equals(opt.ModelTier, "Phi4", StringComparison.OrdinalIgnoreCase))
+        {
+            if (gpuTempC >= 82.0)
+            {
+                thermalDowngraded = true;
+                reason = $"Phi-4-mini requested, but GPU is warm ({gpuTempC:F0}°C >= 82°C) — capped to Fast (Qwen2.5-1.5B).";
+                return "qwen2.5-1.5b-int4-dml";
+            }
+            if (freeVramMb > 0 && freeVramMb < 3700)
+            {
+                vramDowngraded = true;
+                reason = $"Phi-4-mini requested, but live free VRAM ({freeVramMb:F0} MB < 3700 MB) — downgraded to Fast (Qwen2.5-1.5B).";
+                return "qwen2.5-1.5b-int4-dml";
+            }
+            reason = "Tier: Phi-4-mini 3.8B INT4 manually selected.";
+            return "phi-4-mini-int4-dml";
+        }
         if (string.Equals(opt.ModelTier, "Smart", StringComparison.OrdinalIgnoreCase))
         {
             if (gpuTempC >= 82.0)
@@ -228,23 +245,25 @@ public sealed class HybridRouter
                 reason = $"Smart tier requested, but GPU is warm ({gpuTempC:F0}°C >= 82°C) — capped to Fast (Qwen2.5-1.5B).";
                 return "qwen2.5-1.5b-int4-dml";
             }
-            if (freeVramMb > 0 && freeVramMb < 3700)
+            if (freeVramMb > 0 && freeVramMb < 3300)
             {
                 vramDowngraded = true;
-                reason = $"Smart tier (Phi-4-mini) requested, but live free VRAM ({freeVramMb:F0} MB < 3700 MB) — safely downgraded to Fast (Qwen2.5-1.5B).";
+                reason = $"Smart tier (Qwen3-4B) requested, but live free VRAM ({freeVramMb:F0} MB < 3300 MB) — safely downgraded to Fast (Qwen2.5-1.5B).";
                 return "qwen2.5-1.5b-int4-dml";
             }
-            reason = "Tier: Smart (Phi-4-mini 3.8B INT4) manually selected.";
-            return "phi-4-mini-int4-dml";
+            reason = "Tier: Smart (Qwen3-4B INT4) manually selected.";
+            return "qwen3-4b-int4-dml";
         }
 
-        // Sticky-tier hysteresis: if Phi-4-mini is already warm in VRAM and hardware is healthy,
+        // Sticky-tier hysteresis: if a Smart model (Qwen3-4B or Phi-4-mini) is already warm in VRAM and hardware is healthy,
         // keep using it instead of paying a ~2s SSD-to-VRAM swap penalty for a single quick prompt.
-        if (string.Equals(opt.CurrentlyLoadedModelId, "phi-4-mini-int4-dml", StringComparison.OrdinalIgnoreCase) &&
-            power == PowerProfile.AcPerformance && gpuTempC < 82.0 && (freeVramMb == 0 || freeVramMb >= 3700))
+        bool smartLoaded = string.Equals(opt.CurrentlyLoadedModelId, "qwen3-4b-int4-dml", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(opt.CurrentlyLoadedModelId, "phi-4-mini-int4-dml", StringComparison.OrdinalIgnoreCase);
+        if (smartLoaded &&
+            power == PowerProfile.AcPerformance && gpuTempC < 82.0 && (freeVramMb == 0 || freeVramMb >= 3300))
         {
-            reason = "Sticky-tier hysteresis: Phi-4-mini is already warm in VRAM — avoiding unnecessary 2s swap reload.";
-            return "phi-4-mini-int4-dml";
+            reason = $"Sticky-tier hysteresis: {opt.CurrentlyLoadedModelId} is already warm in VRAM — avoiding unnecessary 2s swap reload.";
+            return opt.CurrentlyLoadedModelId!;
         }
 
         bool heavyTask = complexity >= 0.62 ||
@@ -259,16 +278,16 @@ public sealed class HybridRouter
             return "qwen2.5-1.5b-int4-dml";
         }
 
-        if (heavyTask && power == PowerProfile.AcPerformance && freeVramMb >= 3700)
+        if (heavyTask && power == PowerProfile.AcPerformance && freeVramMb >= 3300)
         {
-            reason = $"Auto tier selected Smart (Phi-4-mini 3.8B) for higher complexity ({complexity:F2}) on AC power ({freeVramMb:F0} MB free VRAM).";
-            return "phi-4-mini-int4-dml";
+            reason = $"Auto tier selected Smart (Qwen3-4B) for higher complexity ({complexity:F2}) on AC power ({freeVramMb:F0} MB free VRAM).";
+            return "qwen3-4b-int4-dml";
         }
 
-        if (heavyTask && freeVramMb > 0 && freeVramMb < 3700)
+        if (heavyTask && freeVramMb > 0 && freeVramMb < 3300)
         {
             vramDowngraded = true;
-            reason = $"Auto tier downgraded to Fast (Qwen2.5-1.5B) because free VRAM is {freeVramMb:F0} MB (< 3700 MB needed for Phi-4-mini).";
+            reason = $"Auto tier downgraded to Fast (Qwen2.5-1.5B) because free VRAM is {freeVramMb:F0} MB (< 3300 MB needed for Qwen3-4B).";
             return "qwen2.5-1.5b-int4-dml";
         }
 

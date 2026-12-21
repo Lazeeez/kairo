@@ -14,7 +14,8 @@ namespace Kairo.Inference;
 public sealed class LocalSlmEngine : IDisposable
 {
     public const string FastModelId = "qwen2.5-1.5b-int4-dml";
-    public const string SmartModelId = "phi-4-mini-int4-dml";
+    public const string SmartModelId = "qwen3-4b-int4-dml";
+    public const string Phi4ModelId = "phi-4-mini-int4-dml";
 
     private readonly string _modelsRoot;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -61,7 +62,8 @@ public sealed class LocalSlmEngine : IDisposable
     public string GetModelDirectory(string modelId) => modelId switch
     {
         FastModelId => Path.Combine(_modelsRoot, "qwen2.5-1.5b-directml-int4"),
-        SmartModelId => Path.Combine(_modelsRoot, "phi-4-mini-directml-int4"),
+        SmartModelId => Path.Combine(_modelsRoot, "qwen3-4b-directml-int4"),
+        Phi4ModelId => Path.Combine(_modelsRoot, "phi-4-mini-directml-int4"),
         _ => Path.Combine(_modelsRoot, "qwen2.5-1.5b-directml-int4")
     };
 
@@ -73,13 +75,15 @@ public sealed class LocalSlmEngine : IDisposable
                File.Exists(Path.Combine(dir, "model.onnx.data"));
     }
 
-    public bool AnyModelExists => ModelExists(FastModelId) || ModelExists(SmartModelId);
+    public bool AnyModelExists => ModelExists(FastModelId) || ModelExists(SmartModelId) || ModelExists(Phi4ModelId);
 
     public string ResolveAvailableModelId(string requestedModelId)
     {
         if (ModelExists(requestedModelId)) return requestedModelId;
+        if (requestedModelId == SmartModelId && ModelExists(Phi4ModelId)) return Phi4ModelId;
         if (ModelExists(FastModelId)) return FastModelId;
         if (ModelExists(SmartModelId)) return SmartModelId;
+        if (ModelExists(Phi4ModelId)) return Phi4ModelId;
         return requestedModelId;
     }
 
@@ -303,10 +307,16 @@ public sealed class LocalSlmEngine : IDisposable
 
     private static string FormatDeltaUserTurn(string modelId, string userPrompt, bool includeClosingEnd = false)
     {
+        bool isQwen3 = modelId.Contains("qwen3", StringComparison.OrdinalIgnoreCase);
         if (modelId.Contains("qwen", StringComparison.OrdinalIgnoreCase))
+        {
+            bool wantThink = isQwen3 && userPrompt.Contains("/think", StringComparison.OrdinalIgnoreCase);
+            string cleanPrompt = wantThink ? userPrompt.Replace("/think", "", StringComparison.OrdinalIgnoreCase).Trim() : userPrompt;
+            string assistantPrefix = isQwen3 && !wantThink ? "<|im_start|>assistant\n<think>\n\n</think>\n\n" : "<|im_start|>assistant\n";
             return includeClosingEnd
-                ? $"<|im_end|>\n<|im_start|>user\n{userPrompt}<|im_end|>\n<|im_start|>assistant\n"
-                : $"\n<|im_start|>user\n{userPrompt}<|im_end|>\n<|im_start|>assistant\n";
+                ? $"<|im_end|>\n<|im_start|>user\n{cleanPrompt}<|im_end|>\n{assistantPrefix}"
+                : $"\n<|im_start|>user\n{cleanPrompt}<|im_end|>\n{assistantPrefix}";
+        }
         return includeClosingEnd
             ? $"<|end|><|user|>{userPrompt}<|end|><|assistant|>"
             : $"<|user|>{userPrompt}<|end|><|assistant|>";
@@ -317,6 +327,7 @@ public sealed class LocalSlmEngine : IDisposable
     {
         var sb = new StringBuilder();
         bool isQwen = modelId.Contains("qwen", StringComparison.OrdinalIgnoreCase);
+        bool isQwen3 = modelId.Contains("qwen3", StringComparison.OrdinalIgnoreCase);
 
         if (isQwen)
         {
@@ -330,7 +341,10 @@ public sealed class LocalSlmEngine : IDisposable
                     sb.Append($"<|im_start|>{role}\n{content}<|im_end|>\n");
                 }
             }
-            sb.Append($"<|im_start|>user\n{userPrompt}<|im_end|>\n<|im_start|>assistant\n");
+            bool wantThink = isQwen3 && userPrompt.Contains("/think", StringComparison.OrdinalIgnoreCase);
+            string cleanPrompt = wantThink ? userPrompt.Replace("/think", "", StringComparison.OrdinalIgnoreCase).Trim() : userPrompt;
+            string assistantPrefix = isQwen3 && !wantThink ? "<|im_start|>assistant\n<think>\n\n</think>\n\n" : "<|im_start|>assistant\n";
+            sb.Append($"<|im_start|>user\n{cleanPrompt}<|im_end|>\n{assistantPrefix}");
             return sb.ToString();
         }
 

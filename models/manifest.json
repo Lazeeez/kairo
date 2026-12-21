@@ -1,12 +1,31 @@
 {
   "schema_version": "1.0.0",
-  "catalog_version": "3.0.0",
-  "generated_utc": "2026-12-21T01:17:43.591148+00:00",
+  "catalog_version": "4.1.0",
+  "generated_utc": "2026-12-21T05:01:57Z",
   "vocab_file": "onnx/vocab.json",
   "vocab_sha256": "781f78510a9fa5fcb6f11ecbff8e6cc511973925e8aee0df39278b912b52ebc4",
   "labels_file": "onnx/labels.json",
   "labels_sha256": "bb1b6fd3bec8ce3175aabc74a1d5c647bd26bf739af3c1aa44ac0db52ce345a5",
   "models": [
+    {
+      "id": "qwen3-4b-int4-dml",
+      "family": "slm_smart",
+      "version": "1.0.0",
+      "precision": "INT4",
+      "file": "qwen3-4b-directml-int4/model.onnx",
+      "directory": "qwen3-4b-directml-int4",
+      "sha256": "3de46c3771d514e0239c5b1c180fb1e378efc9e1a0b14655631514e934399b84",
+      "weights_sha256": "6e776fb5dd036a3ef970ff9de808fc8cb8a36015d2c92fbbcf084514d20a4da7",
+      "size_bytes": 3053567244,
+      "preferred_ep": "DirectML",
+      "fallback_model_id": "qwen2.5-1.5b-int4-dml",
+      "slo_p95_latency_ms": 2200.0,
+      "slo_max_ram_mb": 3400.0,
+      "target_arch": [
+        "X64",
+        "Arm64"
+      ]
+    },
     {
       "id": "intent-router-fp32",
       "family": "intent_router",

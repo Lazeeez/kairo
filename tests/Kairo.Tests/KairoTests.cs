@@ -51,7 +51,7 @@ public sealed class PrivacyAndRoutingTests
     }
 
     [Fact]
-    public void HybridRouter_AutoTierSelectsPhi4MiniForHighComplexityOnAc()
+    public void HybridRouter_AutoTierSelectsSmartQwen3ForHighComplexityOnAc()
     {
         var router = new HybridRouter();
         var req = new KairoRequest("r1b", "Debug async deadlock", ActionPreset: "Explain Code");
@@ -59,7 +59,12 @@ public sealed class PrivacyAndRoutingTests
 
         var decision = router.Decide(req, MakeHw(dml: true, ac: true), priv, complexityScore: 0.78);
         Assert.Equal(ExecutionTarget.LocalDirectMlGpu, decision.Target);
-        Assert.Equal("phi-4-mini-int4-dml", decision.PrimaryModelId);
+        Assert.Equal("qwen3-4b-int4-dml", decision.PrimaryModelId);
+
+        // Explicit Phi4 tier remains cleanly selectable
+        var phiReq = new KairoRequest("r1c", "Translate", Options: new RoutingOptions(ModelTier: "Phi4"));
+        var dPhi = router.Decide(phiReq, MakeHw(dml: true, ac: true), priv, complexityScore: 0.5);
+        Assert.Equal("phi-4-mini-int4-dml", dPhi.PrimaryModelId);
     }
 
     [Fact]

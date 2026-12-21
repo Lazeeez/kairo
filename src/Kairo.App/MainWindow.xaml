@@ -70,12 +70,13 @@
 
                 <!-- Right: Uniform 28px Controls -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ComboBox x:Name="ModelTierCombo" SelectedIndex="0" Width="136" Height="28" Margin="0,0,8,0"
+                    <ComboBox x:Name="ModelTierCombo" SelectedIndex="0" Width="148" Height="28" Margin="0,0,8,0"
                               SelectionChanged="ModelTierCombo_SelectionChanged"
                               ToolTip="Switch local SLM tier (Auto routes by complexity, live DXGI VRAM &amp; NVML thermals)">
                         <ComboBoxItem Content="Auto (Smart/Fast)" Tag="Auto"/>
                         <ComboBoxItem Content="Fast · Qwen2.5" Tag="Fast"/>
-                        <ComboBoxItem Content="Smart · Phi-4" Tag="Smart"/>
+                        <ComboBoxItem Content="Smart · Qwen3-4B" Tag="Smart"/>
+                        <ComboBoxItem Content="Phi-4 Mini (3.8B)" Tag="Phi4"/>
                     </ComboBox>
                     <Button Content="+ New" Style="{StaticResource GhostButton}" Click="NewChat_Click" ToolTip="Start a fresh conversation thread"/>
                     <Button x:Name="HistoryToggleBtn" Content="History" Style="{StaticResource GhostButton}" Click="HistoryToggle_Click"/>
