@@ -73,11 +73,12 @@
                     </DockPanel>
 
                     <Border Background="#090B11" BorderBrush="#1E2638" BorderThickness="1" CornerRadius="10" Padding="10">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer x:Name="CopilotScroller" VerticalScrollBarVisibility="Auto" CanContentScroll="False" PanningMode="VerticalOnly">
                             <FlowDocumentScrollViewer x:Name="CopilotAnswerViewer"
                                                       Background="Transparent"
                                                       IsToolBarVisible="False"
-                                                      VerticalScrollBarVisibility="Disabled"/>
+                                                      VerticalScrollBarVisibility="Disabled"
+                                                      PreviewMouseWheel="CopilotAnswerViewer_PreviewMouseWheel"/>
                         </ScrollViewer>
                     </Border>
                 </DockPanel>

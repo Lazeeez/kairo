@@ -120,6 +120,14 @@ public partial class MeetingCopilotWindow : Window
         }
     }
 
+    private void CopilotAnswerViewer_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if (CopilotScroller == null || CopilotScroller.ScrollableHeight <= 0) return;
+        double target = Math.Clamp(CopilotScroller.VerticalOffset - (e.Delta * 0.65), 0, CopilotScroller.ScrollableHeight);
+        CopilotScroller.ScrollToVerticalOffset(target);
+        e.Handled = true;
+    }
+
     private void ClearTranscript_Click(object sender, RoutedEventArgs e) => TranscriptBox.Clear();
 
     private async void IndexToEpzero_Click(object sender, RoutedEventArgs e)

@@ -216,8 +216,9 @@ public sealed class LocalSlmEngine : IDisposable
 
                     _activeParams = new GeneratorParams(_model!);
                     _activeParams.SetSearchOption("max_length", 3584);
-                    _activeParams.SetSearchOption("temperature", 0.2);
+                    _activeParams.SetSearchOption("temperature", 0.25);
                     _activeParams.SetSearchOption("top_p", 0.9);
+                    _activeParams.SetSearchOption("repetition_penalty", 1.08);
                     _activeParams.SetSearchOption("do_sample", true);
 
                     _activeGenerator = new Generator(_model!, _activeParams);
@@ -238,6 +239,9 @@ public sealed class LocalSlmEngine : IDisposable
                     {
                         ct.ThrowIfCancellationRequested();
                         _activeGenerator.GenerateNextToken();
+                        if (_activeGenerator.IsDone())
+                            break;
+
                         var seq = _activeGenerator.GetSequence(0);
                         int nextToken = seq[^1];
                         generatedTokens++;

@@ -251,7 +251,9 @@ public partial class MainWindow : Window
             includeClipboard: true,
             allowClipboardFallbackSelection: ClipFallbackCheck.IsChecked == true);
         _includeSelectedText = !string.IsNullOrWhiteSpace(_capturedAppContext.SelectedText);
-        _includeClipboard = !_includeSelectedText && !string.IsNullOrWhiteSpace(_capturedAppContext.ClipboardText);
+        // Clipboard is strictly opt-in so stale copied logs/URLs never pollute general questions
+        _includeClipboard = false;
+        if (ClipboardIncludeCheck != null) ClipboardIncludeCheck.IsChecked = false;
 
         UpdateContextPills();
         PositionTopCenter();
@@ -294,10 +296,12 @@ public partial class MainWindow : Window
             SelectionPill.Visibility = Visibility.Collapsed;
         }
 
-        if (_includeClipboard && !string.IsNullOrWhiteSpace(_capturedAppContext?.ClipboardText))
+        if (!_includeSelectedText && !string.IsNullOrWhiteSpace(_capturedAppContext?.ClipboardText))
         {
             ClipboardPill.Visibility = Visibility.Visible;
-            ClipboardPillText.Text = $"Clipboard ({_capturedAppContext.ClipboardText.Length} chars)";
+            ClipboardPillText.Text = _includeClipboard
+                ? $"Clipboard attached ({_capturedAppContext.ClipboardText.Length} chars)"
+                : $"Attach Clipboard ({_capturedAppContext.ClipboardText.Length} chars)";
         }
         else
         {
@@ -349,12 +353,18 @@ public partial class MainWindow : Window
             (_attachedInkGray, _attachedInkRgb) = RasterizeInkCanvas();
         }
 
+        // If user clicked a quick preset (Summarize / Rewrite / EN <-> JA) with an empty prompt and no selection,
+        // automatically include clipboard text so 1-click clipboard actions still work effortlessly!
+        bool attachClipboardForRun = _includeClipboard ||
+                                     (string.IsNullOrEmpty(prompt) && !string.IsNullOrEmpty(actionPreset) &&
+                                      !_includeSelectedText && !string.IsNullOrWhiteSpace(_capturedAppContext?.ClipboardText));
+
         var appCtx = _capturedAppContext == null
             ? null
             : _capturedAppContext with
             {
                 SelectedText = _includeSelectedText ? _capturedAppContext.SelectedText : null,
-                ClipboardText = _includeClipboard ? _capturedAppContext.ClipboardText : null
+                ClipboardText = attachClipboardForRun ? _capturedAppContext.ClipboardText : null
             };
 
         var routingOpts = BuildRoutingOptions();
@@ -1140,6 +1150,23 @@ public partial class MainWindow : Window
     {
         _includeSelectedText = false;
         SelectionPill.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClipboardIncludeCheck_Click(object sender, RoutedEventArgs e)
+    {
+        _includeClipboard = ClipboardIncludeCheck.IsChecked == true;
+        UpdateContextPills();
+    }
+
+    private void ResponseContent_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (ResponseScroller == null || ResponseScroller.ScrollableHeight <= 0) return;
+        double target = Math.Clamp(
+            ResponseScroller.VerticalOffset - (e.Delta * 0.65),
+            0,
+            ResponseScroller.ScrollableHeight);
+        ResponseScroller.ScrollToVerticalOffset(target);
+        e.Handled = true;
     }
 
     private void ClearClipboardPill_Click(object sender, RoutedEventArgs e)

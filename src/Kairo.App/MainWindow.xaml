@@ -22,21 +22,21 @@
             BorderBrush="{StaticResource ShellBorderGradient}"
             BorderThickness="1.2" CornerRadius="18">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="36" ShadowDepth="12" Opacity="0.72" Color="#000000"/>
+            <DropShadowEffect BlurRadius="34" ShadowDepth="10" Opacity="0.72" Color="#000000"/>
         </Border.Effect>
 
         <StackPanel Margin="18,14,18,16">
-            <!-- ==================== TOP HEADER BAR (DRAGGABLE) ==================== -->
-            <Grid MouseLeftButtonDown="Header_MouseLeftButtonDown" Background="Transparent" Margin="0,0,0,12">
+            <!-- ==================== PIXEL-ALIGNED HEADER BAR (Height=30) ==================== -->
+            <Grid Height="30" MouseLeftButtonDown="Header_MouseLeftButtonDown" Background="Transparent" Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Brand + Live Status Pills -->
+                <!-- Left: Emblem + Brand + Single Status Pill -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="26" Height="26" CornerRadius="8" Margin="0,0,9,0">
+                    <Border Width="24" Height="24" CornerRadius="7" Margin="0,0,8,0" VerticalAlignment="Center">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                 <GradientStop Color="#6366F1" Offset="0"/>
@@ -44,34 +44,34 @@
                             </LinearGradientBrush>
                         </Border.Background>
                         <TextBlock Text="K" Foreground="White" FontFamily="Segoe UI Variable Display, Segoe UI"
-                                   FontWeight="Bold" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                   FontWeight="Bold" FontSize="13.5" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="Kairo" Foreground="#F8FAFC" FontFamily="Segoe UI Variable Display, Segoe UI"
-                               FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+                               FontWeight="SemiBold" FontSize="14.5" VerticalAlignment="Center"/>
 
-                    <Border x:Name="ModeBadge" Background="#102725" BorderBrush="#194B46" BorderThickness="1"
-                            CornerRadius="999" Padding="9,3" Margin="10,0,0,0" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
+                    <Border x:Name="ModeBadge" Height="22" Background="#0F2625" BorderBrush="#1A4C47" BorderThickness="1"
+                            CornerRadius="11" Padding="9,0" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Width="6" Height="6" Fill="#14B8A6" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock x:Name="ModeBadgeText" Text="Local · DirectML" Foreground="#5EEAD4" FontSize="11" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="ModeBadgeText" Text="Local · DirectML" Foreground="#5EEAD4" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Border>
 
-                    <Border x:Name="PrivacyBadge" Background="#151B28" BorderBrush="#242E42" BorderThickness="1"
-                            CornerRadius="999" Padding="9,3" Margin="6,0,0,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="PrivacyBadgeText" Text="Privacy Shield" Foreground="#94A3B8" FontSize="11"/>
+                    <Border x:Name="PrivacyBadge" Height="22" Background="#141A26" BorderBrush="#242E42" BorderThickness="1"
+                            CornerRadius="11" Padding="9,0" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="PrivacyBadgeText" Text="Local-Only" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center"/>
                     </Border>
 
-                    <Border x:Name="ThreadBadge" Background="#1E1B4B" BorderBrush="#4338CA" BorderThickness="1"
-                            CornerRadius="999" Padding="8,3" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
-                        <TextBlock x:Name="ThreadBadgeText" Text="Thread: 1" Foreground="#C7D2FE" FontSize="10.5"/>
+                    <Border x:Name="ThreadBadge" Height="22" Background="#1E1B4B" BorderBrush="#4338CA" BorderThickness="1"
+                            CornerRadius="11" Padding="8,0" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock x:Name="ThreadBadgeText" Text="Thread: 1" Foreground="#C7D2FE" FontSize="10.5" VerticalAlignment="Center"/>
                     </Border>
                 </StackPanel>
 
-                <!-- Header Controls -->
+                <!-- Right: Uniform 28px Controls -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ComboBox x:Name="ModelTierCombo" SelectedIndex="0" Width="138" Height="28" Margin="0,0,8,0"
-                              VerticalAlignment="Center" SelectionChanged="ModelTierCombo_SelectionChanged"
+                    <ComboBox x:Name="ModelTierCombo" SelectedIndex="0" Width="136" Height="28" Margin="0,0,8,0"
+                              SelectionChanged="ModelTierCombo_SelectionChanged"
                               ToolTip="Switch local SLM tier (Auto routes by complexity, live DXGI VRAM &amp; NVML thermals)">
                         <ComboBoxItem Content="Auto (Smart/Fast)" Tag="Auto"/>
                         <ComboBoxItem Content="Fast · Qwen2.5" Tag="Fast"/>
@@ -80,152 +80,167 @@
                     <Button Content="+ New" Style="{StaticResource GhostButton}" Click="NewChat_Click" ToolTip="Start a fresh conversation thread"/>
                     <Button x:Name="HistoryToggleBtn" Content="History" Style="{StaticResource GhostButton}" Click="HistoryToggle_Click"/>
                     <Button x:Name="InspectorToggleBtn" Content="Inspector" Style="{StaticResource GhostButton}" Click="InspectorToggle_Click"/>
-                    <Border Width="1" Height="16" Background="#232B3D" Margin="4,0,4,0"/>
+                    <Border Width="1" Height="16" Background="#232B3D" Margin="4,0,6,0" VerticalAlignment="Center"/>
                     <Button Content="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
-                            Style="{StaticResource GhostButton}" Padding="8,6" Click="HideButton_Click" ToolTip="Hide to tray (Esc)"/>
+                            Width="28" Height="28" Padding="0" Style="{StaticResource GhostButton}" Click="HideButton_Click" ToolTip="Hide to tray (Esc)"/>
                     <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
-                            Style="{StaticResource GhostButton}" Padding="8,6" Click="ExitButton_Click" Margin="0" ToolTip="Quit Kairo"/>
+                            Width="28" Height="28" Padding="0" Style="{StaticResource GhostButton}" Click="ExitButton_Click" Margin="0" ToolTip="Quit Kairo"/>
                 </StackPanel>
             </Grid>
 
-            <!-- ==================== HERO COMMAND SURFACE ==================== -->
-            <Border Background="#111520" BorderBrush="#263147" BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
+            <!-- ==================== HERO COMMAND INPUT CARD ==================== -->
+            <Border Background="#121622" BorderBrush="#2A344B" BorderThickness="1" CornerRadius="14" Padding="14,10,12,10">
                 <StackPanel>
-                    <!-- Full-Width Spacious Prompt Input -->
-                    <Grid MinHeight="34">
+                    <!-- Row 1: Prompt Input + Right-Aligned Primary Ask Button -->
+                    <Grid MinHeight="38">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
                         <TextBox x:Name="PromptBox"
+                                 Grid.Column="0"
                                  Background="Transparent"
                                  Foreground="#F8FAFC"
                                  CaretBrush="#818CF8"
                                  SelectionBrush="#4F46E5"
                                  BorderThickness="0"
-                                 FontSize="16"
+                                 FontSize="15.5"
                                  FontFamily="Segoe UI Variable Text, Segoe UI"
                                  AcceptsReturn="True"
                                  TextWrapping="Wrap"
-                                 MaxHeight="104"
+                                 MaxHeight="100"
+                                 Padding="2,6,12,6"
                                  VerticalScrollBarVisibility="Auto"
                                  VerticalContentAlignment="Center"
                                  PreviewKeyDown="PromptBox_PreviewKeyDown"/>
                         <TextBlock x:Name="PromptPlaceholder"
-                                   Text="Ask anything, type / for slash commands, or drop PDFs &amp; folders..."
+                                   Grid.Column="0"
+                                   Text="Ask anything, type / for commands, or drop PDFs &amp; folders..."
                                    Foreground="#64748B"
-                                   FontSize="15.5"
+                                   FontSize="15"
                                    IsHitTestVisible="False"
                                    VerticalAlignment="Center"
-                                   Margin="2,0,0,0"/>
+                                   Margin="4,0,0,0"/>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="AskBtn" Content="Ask  ↵" Height="34" MinWidth="78"
+                                    Style="{StaticResource PrimaryButton}" Click="AskBtn_Click" Margin="0"/>
+                            <Button x:Name="StopBtn" Content="Stop" Height="34" MinWidth="74"
+                                    Style="{StaticResource DangerButton}" Visibility="Collapsed" Click="StopBtn_Click" Margin="0"/>
+                        </StackPanel>
                     </Grid>
 
                     <!-- Slash Command Fuzzy Autocomplete Popover -->
-                    <Border x:Name="SlashPopup" Visibility="Collapsed" Background="#0B0E15" BorderBrush="#4F46E5"
-                            BorderThickness="1" CornerRadius="10" Margin="0,10,0,2" Padding="4">
+                    <Border x:Name="SlashPopup" Visibility="Collapsed" Background="#0A0D14" BorderBrush="#4F46E5"
+                            BorderThickness="1" CornerRadius="10" Margin="0,8,0,2" Padding="4">
                         <ListBox x:Name="SlashCommandList" MaxHeight="148" Background="Transparent" Foreground="#E2E8F0"
                                  BorderThickness="0" FontSize="12" MouseDoubleClick="SlashCommandList_Commit"
                                  KeyDown="SlashCommandList_KeyDown"/>
                     </Border>
 
                     <!-- Live Voice Waveform / VAD Meter -->
-                    <DockPanel x:Name="VoiceMeterPanel" Visibility="Collapsed" Margin="0,10,0,2">
+                    <DockPanel x:Name="VoiceMeterPanel" Visibility="Collapsed" Margin="0,8,0,2">
                         <TextBlock x:Name="VoiceStatusLabel" Text="Listening (Silero VAD auto-stop ready)..."
                                    Foreground="#5EEAD4" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0"/>
                         <ProgressBar x:Name="VoiceLevelBar" Height="5" Minimum="0" Maximum="100" Value="0"
                                      Background="#0B0E14" Foreground="#14B8A6" BorderThickness="0"/>
                     </DockPanel>
 
-                    <!-- Subtle Divider + Multimodal Action Rail -->
-                    <Border Height="1" Background="#1D2536" Margin="0,10,0,9"/>
+                    <!-- Divider + Uniform 28px Tool Rail -->
+                    <Border Height="1" Background="#1D2536" Margin="0,9,0,9"/>
 
-                    <DockPanel>
-                        <!-- Left: Crisp Fluent Icon Modality Triggers -->
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Grid Height="28">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="VoiceBtn" Style="{StaticResource ToolChipButton}" Click="VoiceBtn_Click" ToolTip="Local Voice Dictation (Silero VAD + Whisper EN/JA)">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#5EEAD4" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#5EEAD4" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                     <TextBlock x:Name="VoiceBtnLabel" Text="Voice" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                             <Button x:Name="MeetingBtn" Style="{StaticResource ToolChipButton}" Click="MeetingBtn_Click" ToolTip="Private Local Meeting Copilot (Dual-Channel WASAPI + Mic)">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#818CF8" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#818CF8" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                     <TextBlock Text="Meeting" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                             <Button x:Name="DocsBtn" Style="{StaticResource ToolChipButton}" Click="DocsBtn_Click" ToolTip="Epzero C++20 Knowledge Base Manager (or drag &amp; drop PDFs/folders)">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE8F1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#60A5FA" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE8F1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#60A5FA" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                     <TextBlock Text="Knowledge" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                             <Button x:Name="SnipBtn" Style="{StaticResource ToolChipButton}" Click="SnipBtn_Click" ToolTip="Screen Snip + Local OCR + CLIP + ViT-GPT2 VLM">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE7EF;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#FBBF24" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE7EF;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#FBBF24" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                     <TextBlock Text="Snip" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="SketchBtn" Style="{StaticResource ToolChipButton}" Click="SketchBtn_Click" ToolTip="Pen / Ink Scratchpad (Ink CNN + CLIP Vision)">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xEE56;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#C084FC" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Button x:Name="SketchBtn" Style="{StaticResource ToolChipButton}" Click="SketchBtn_Click" Margin="0" ToolTip="Pen / Ink Scratchpad (Ink CNN + CLIP Vision)">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xEE56;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="#C084FC" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                     <TextBlock Text="Ink" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                         </StackPanel>
 
-                        <!-- Right: Shortcut Hint + Primary Submit -->
-                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <Border Background="#151B28" BorderBrush="#222B3C" BorderThickness="1" CornerRadius="6"
-                                    Padding="7,3" Margin="0,0,10,0" VerticalAlignment="Center">
-                                <TextBlock Text="/ commands · Ctrl+Shift+J translate" Foreground="#64748B" FontSize="10.5"/>
-                            </Border>
-                            <Button x:Name="AskBtn" Content="Ask  ↵" Style="{StaticResource PrimaryButton}" Click="AskBtn_Click" Margin="0"/>
-                            <Button x:Name="StopBtn" Content="Stop" Style="{StaticResource DangerButton}" Visibility="Collapsed" Click="StopBtn_Click" Margin="0"/>
-                        </StackPanel>
-                    </DockPanel>
+                        <TextBlock Grid.Column="2" Text="/ commands  ·  Ctrl+Shift+J in-place translate"
+                                   Foreground="#64748B" FontSize="11" VerticalAlignment="Center"/>
+                    </Grid>
                 </StackPanel>
             </Border>
 
-            <!-- ==================== QUICK PRESETS + CONTEXT PILLS ==================== -->
+            <!-- ==================== QUICK PRESETS + CONTEXT PILLS (Uniform 26px) ==================== -->
             <WrapPanel Margin="2,10,2,0">
-                <Button Content="Summarize" Style="{StaticResource GhostButton}" Foreground="#94A3B8" Tag="Summarize" Click="PresetChip_Click"/>
-                <Button Content="Explain Code" Style="{StaticResource GhostButton}" Foreground="#94A3B8" Tag="Explain Code" Click="PresetChip_Click"/>
-                <Button Content="Rewrite" Style="{StaticResource GhostButton}" Foreground="#94A3B8" Tag="Rewrite" Click="PresetChip_Click"/>
-                <Button Content="EN ↔ JA" Style="{StaticResource GhostButton}" Foreground="#94A3B8" Tag="EN ↔ JA" Click="PresetChip_Click"/>
-                <Button Content="Extract Tasks" Style="{StaticResource GhostButton}" Foreground="#94A3B8" Tag="Tasks" Click="PresetChip_Click"/>
+                <Button Content="Summarize" Style="{StaticResource PresetChipButton}" Tag="Summarize" Click="PresetChip_Click"/>
+                <Button Content="Explain Code" Style="{StaticResource PresetChipButton}" Tag="Explain Code" Click="PresetChip_Click"/>
+                <Button Content="Rewrite" Style="{StaticResource PresetChipButton}" Tag="Rewrite" Click="PresetChip_Click"/>
+                <Button Content="EN ↔ JA" Style="{StaticResource PresetChipButton}" Tag="EN ↔ JA" Click="PresetChip_Click"/>
+                <Button Content="Extract Tasks" Style="{StaticResource PresetChipButton}" Tag="Tasks" Click="PresetChip_Click"/>
 
-                <Border x:Name="ActiveAppPill" Background="#141C2B" BorderBrush="#263552" BorderThickness="1"
-                        CornerRadius="999" Padding="10,3" Margin="6,0,6,0" Visibility="Collapsed" VerticalAlignment="Center">
+                <Border x:Name="ActiveAppPill" Height="26" Background="#131B2A" BorderBrush="#263552" BorderThickness="1"
+                        CornerRadius="13" Padding="10,0" Margin="2,0,6,4" Visibility="Collapsed" VerticalAlignment="Center">
                     <TextBlock x:Name="ActiveAppText" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center"/>
                 </Border>
 
-                <Border x:Name="SelectionPill" Background="#1E1B4B" BorderBrush="#4F46E5" BorderThickness="1"
-                        CornerRadius="999" Padding="10,3" Margin="0,0,6,0" Visibility="Collapsed" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
+                <Border x:Name="SelectionPill" Height="26" Background="#1E1B4B" BorderBrush="#4F46E5" BorderThickness="1"
+                        CornerRadius="13" Padding="10,0" Margin="0,0,6,4" Visibility="Collapsed" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="SelectionPillText" Foreground="#C7D2FE" FontSize="11" VerticalAlignment="Center"/>
                         <Button Content="×" Background="Transparent" BorderThickness="0" Foreground="#C7D2FE"
                                 FontSize="12" Padding="5,0,0,0" Cursor="Hand" Click="ClearSelectionPill_Click"/>
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="ClipboardPill" Background="#161D2B" BorderBrush="#2E3B52" BorderThickness="1"
-                        CornerRadius="999" Padding="10,3" Margin="0,0,6,0" Visibility="Collapsed" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="ClipboardPillText" Foreground="#CBD5E1" FontSize="11" VerticalAlignment="Center"/>
+                <Border x:Name="ClipboardPill" Height="26" Background="#151C2A" BorderBrush="#2D3A50" BorderThickness="1"
+                        CornerRadius="13" Padding="10,0" Margin="0,0,6,4" Visibility="Collapsed" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox x:Name="ClipboardIncludeCheck" IsChecked="False" VerticalAlignment="Center" Margin="0,0,2,0"
+                                  Click="ClipboardIncludeCheck_Click" ToolTip="Check to attach your clipboard text to this prompt"/>
+                        <TextBlock x:Name="ClipboardPillText" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center"/>
                         <Button Content="×" Background="Transparent" BorderThickness="0" Foreground="#94A3B8"
                                 FontSize="12" Padding="5,0,0,0" Cursor="Hand" Click="ClearClipboardPill_Click"/>
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="SnipPill" Background="#10292A" BorderBrush="#0F766E" BorderThickness="1"
-                        CornerRadius="999" Padding="10,3" Margin="0,0,6,0" Visibility="Collapsed" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
+                <Border x:Name="SnipPill" Height="26" Background="#0F2829" BorderBrush="#0F766E" BorderThickness="1"
+                        CornerRadius="13" Padding="10,0" Margin="0,0,6,4" Visibility="Collapsed" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="SnipPillText" Foreground="#5EEAD4" FontSize="11" VerticalAlignment="Center"/>
                         <Button Content="×" Background="Transparent" BorderThickness="0" Foreground="#5EEAD4"
                                 FontSize="12" Padding="5,0,0,0" Cursor="Hand" Click="ClearSnipPill_Click"/>
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="RagPill" Background="#1B1940" BorderBrush="#4F46E5" BorderThickness="1"
-                        CornerRadius="999" Padding="10,3" Margin="0,0,6,0" Visibility="Collapsed" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
+                <Border x:Name="RagPill" Height="26" Background="#1B1940" BorderBrush="#4F46E5" BorderThickness="1"
+                        CornerRadius="13" Padding="10,0" Margin="0,0,6,4" Visibility="Collapsed" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <CheckBox x:Name="RagActiveCheck" IsChecked="True" VerticalAlignment="Center" Margin="0,0,2,0"/>
                         <TextBlock x:Name="RagPillText" Foreground="#C7D2FE" FontSize="11" VerticalAlignment="Center"/>
                         <Button Content="×" Background="Transparent" BorderThickness="0" Foreground="#C7D2FE"
@@ -236,7 +251,7 @@
 
             <!-- ==================== COLLAPSIBLE HISTORY DRAWER ==================== -->
             <Border x:Name="HistoryDrawer" Visibility="Collapsed" Background="#0F131C" BorderBrush="#232C3F"
-                    BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,10,0,0">
+                    BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,8,0,0">
                 <StackPanel>
                     <TextBlock Text="RECENT HISTORY" Foreground="#818CF8" FontSize="10.5" FontWeight="SemiBold" Margin="2,0,0,6"/>
                     <ListBox x:Name="HistoryList" MaxHeight="148" Background="Transparent" Foreground="#E2E8F0"
@@ -246,7 +261,7 @@
 
             <!-- ==================== COLLAPSIBLE INK DRAWER ==================== -->
             <Border x:Name="InkDrawer" Visibility="Collapsed" Background="#111520" BorderBrush="#252F42"
-                    BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,10,0,0">
+                    BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,8,0,0">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -256,8 +271,8 @@
                         <TextBlock Text="Sketch Pad · Ink CNN + CLIP ViT-B/32" Foreground="#94A3B8" FontSize="11.5" VerticalAlignment="Center"/>
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
                             <TextBlock x:Name="InkGestureStatus" Foreground="#5EEAD4" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                            <Button Content="Analyze Sketch" Style="{StaticResource PillButton}" Padding="10,4" FontSize="11" Click="ClassifyInk_Click"/>
-                            <Button Content="Clear" Style="{StaticResource GhostButton}" Padding="8,4" FontSize="11" Click="ClearInk_Click" Margin="0"/>
+                            <Button Content="Analyze Sketch" Height="26" Style="{StaticResource PillButton}" FontSize="11" Click="ClassifyInk_Click"/>
+                            <Button Content="Clear" Height="26" Style="{StaticResource GhostButton}" FontSize="11" Click="ClearInk_Click" Margin="0"/>
                         </StackPanel>
                     </DockPanel>
                     <Border Grid.Row="1" Background="#090C12" CornerRadius="10" BorderBrush="#202838" BorderThickness="1" ClipToBounds="True">
@@ -272,9 +287,13 @@
 
             <!-- ==================== STREAMING MARKDOWN RESPONSE CARD ==================== -->
             <Border x:Name="ResponseCard" Visibility="Collapsed" Background="#10141E" BorderBrush="#232C3F"
-                    BorderThickness="1" CornerRadius="14" Padding="16,14" Margin="0,12,0,0">
+                    BorderThickness="1" CornerRadius="14" Padding="16,14,14,12" Margin="0,10,0,0"
+                    PreviewMouseWheel="ResponseContent_PreviewMouseWheel">
                 <StackPanel>
-                    <ScrollViewer x:Name="ResponseScroller" MaxHeight="300" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="ResponseScroller" MaxHeight="340"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  CanContentScroll="False" PanningMode="VerticalOnly"
+                                  Padding="0,0,6,0">
                         <StackPanel>
                             <TextBox x:Name="StreamingBox"
                                      IsReadOnly="True"
@@ -283,13 +302,15 @@
                                      BorderThickness="0"
                                      FontSize="14"
                                      TextWrapping="Wrap"
-                                     FontFamily="Segoe UI Variable Text, Segoe UI"/>
+                                     FontFamily="Segoe UI Variable Text, Segoe UI"
+                                     PreviewMouseWheel="ResponseContent_PreviewMouseWheel"/>
                             <FlowDocumentScrollViewer x:Name="MarkdownViewer"
                                                       Visibility="Collapsed"
                                                       VerticalScrollBarVisibility="Disabled"
                                                       HorizontalScrollBarVisibility="Disabled"
                                                       Background="Transparent"
-                                                      IsToolBarVisible="False"/>
+                                                      IsToolBarVisible="False"
+                                                      PreviewMouseWheel="ResponseContent_PreviewMouseWheel"/>
                         </StackPanel>
                     </ScrollViewer>
 
@@ -298,21 +319,25 @@
                     <!-- Human-in-the-Loop Safe Quick Actions Bar -->
                     <WrapPanel x:Name="QuickActionsPanel" Visibility="Collapsed" Margin="0,0,0,8"/>
 
-                    <DockPanel>
-                        <TextBlock x:Name="MetricsFooterText"
+                    <Grid Height="28">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="MetricsFooterText" Grid.Column="0"
                                    Foreground="#8A96AC" FontSize="11.5" VerticalAlignment="Center"
-                                   Text="Ready"/>
-                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
-                            <Button Content="Copy All" Style="{StaticResource PillButton}" Padding="10,4" FontSize="11.5" Click="CopyAnswer_Click"/>
-                            <Button Content="Paste into App" Style="{StaticResource PrimaryButton}" Padding="12,4" FontSize="11.5" Click="PasteAnswer_Click" Margin="0"/>
+                                   TextTrimming="CharacterEllipsis" Text="Ready"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <Button Content="Copy All" Height="28" Style="{StaticResource PillButton}" FontSize="11.5" Click="CopyAnswer_Click"/>
+                            <Button Content="Paste into App" Height="28" Style="{StaticResource PrimaryButton}" FontSize="11.5" Click="PasteAnswer_Click" Margin="0"/>
                         </StackPanel>
-                    </DockPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
 
             <!-- ==================== COLLAPSIBLE ARCHITECT INSPECTOR ==================== -->
             <Border x:Name="InspectorDrawer" Visibility="Collapsed" Background="#0E121B" BorderBrush="#232C3F"
-                    BorderThickness="1" CornerRadius="14" Padding="14" Margin="0,12,0,0">
+                    BorderThickness="1" CornerRadius="14" Padding="14" Margin="0,10,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -336,11 +361,11 @@
                             </StackPanel>
                         </Border>
                         <WrapPanel Margin="0,10,0,0">
-                            <Button Content="Refresh" Style="{StaticResource PillButton}" Padding="9,4" FontSize="11" Click="RefreshTelemetry_Click"/>
-                            <Button Content="Models" Style="{StaticResource PillButton}" Padding="9,4" FontSize="11" Click="ModelManager_Click"/>
-                            <Button Content="/ Studio" Style="{StaticResource PillButton}" Padding="9,4" FontSize="11" Click="SlashStudio_Click"/>
-                            <Button Content="Knowledge Base" Style="{StaticResource PillButton}" Padding="9,4" FontSize="11" Click="DocsBtn_Click"/>
-                            <Button Content="Diagnostics" Style="{StaticResource PillButton}" Padding="9,4" FontSize="11" Click="ExportDiagnostics_Click" Margin="0"/>
+                            <Button Content="Refresh" Height="28" Style="{StaticResource PillButton}" FontSize="11" Click="RefreshTelemetry_Click" Margin="0,0,6,6"/>
+                            <Button Content="Models" Height="28" Style="{StaticResource PillButton}" FontSize="11" Click="ModelManager_Click" Margin="0,0,6,6"/>
+                            <Button Content="/ Studio" Height="28" Style="{StaticResource PillButton}" FontSize="11" Click="SlashStudio_Click" Margin="0,0,6,6"/>
+                            <Button Content="Knowledge Base" Height="28" Style="{StaticResource PillButton}" FontSize="11" Click="DocsBtn_Click" Margin="0,0,6,6"/>
+                            <Button Content="Diagnostics" Height="28" Style="{StaticResource PillButton}" FontSize="11" Click="ExportDiagnostics_Click" Margin="0,0,0,6"/>
                         </WrapPanel>
                     </StackPanel>
 
@@ -348,16 +373,16 @@
                     <StackPanel Grid.Column="2">
                         <TextBlock Text="POLICY, SETTINGS &amp; CONSTRAINT SIMULATOR" Foreground="#5EEAD4" FontSize="10.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
-                        <WrapPanel Margin="0,0,0,8">
-                            <CheckBox x:Name="StrictLocalCheck" Content="Strict Local-Only" IsChecked="True" Margin="0,0,12,6" Click="SettingsChanged_Click"/>
-                            <CheckBox x:Name="AutoVadCheck" Content="Voice Auto-Stop" IsChecked="True" Margin="0,0,12,6" Click="SettingsChanged_Click"/>
-                            <CheckBox x:Name="ClipFallbackCheck" Content="Ctrl+C Sel Fallback" IsChecked="True" Margin="0,0,12,6" Click="SettingsChanged_Click"/>
-                            <CheckBox x:Name="StartupCheck" Content="Start with Windows" Margin="0,0,12,6" Click="StartupCheck_Click"/>
-                            <CheckBox x:Name="SimOfflineCheck" Content="Sim Offline" Margin="0,0,12,6"/>
-                            <CheckBox x:Name="SimLowRamCheck" Content="Sim Low RAM" Margin="0,0,12,6"/>
-                            <CheckBox x:Name="SimLowVramCheck" Content="Sim Low VRAM" Margin="0,0,12,6"/>
-                            <CheckBox x:Name="SimThermalCheck" Content="Sim 85°C GPU" Margin="0,0,0,6"/>
-                        </WrapPanel>
+                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                            <CheckBox x:Name="StrictLocalCheck" Content="Strict Local-Only" IsChecked="True" Margin="0,0,8,7" Click="SettingsChanged_Click"/>
+                            <CheckBox x:Name="AutoVadCheck" Content="Voice Auto-Stop" IsChecked="True" Margin="0,0,0,7" Click="SettingsChanged_Click"/>
+                            <CheckBox x:Name="ClipFallbackCheck" Content="Ctrl+C Sel Fallback" IsChecked="True" Margin="0,0,8,7" Click="SettingsChanged_Click"/>
+                            <CheckBox x:Name="StartupCheck" Content="Start with Windows" Margin="0,0,0,7" Click="StartupCheck_Click"/>
+                            <CheckBox x:Name="SimOfflineCheck" Content="Sim Offline" Margin="0,0,8,7"/>
+                            <CheckBox x:Name="SimLowRamCheck" Content="Sim Low RAM" Margin="0,0,0,7"/>
+                            <CheckBox x:Name="SimLowVramCheck" Content="Sim Low VRAM" Margin="0,0,8,4"/>
+                            <CheckBox x:Name="SimThermalCheck" Content="Sim 85°C GPU" Margin="0,0,0,4"/>
+                        </UniformGrid>
 
                         <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>

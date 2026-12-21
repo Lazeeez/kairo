@@ -332,7 +332,7 @@ public sealed class KairoPipeline : IDisposable
                 "Rewrite" => "You are Kairo, a sharp writing assistant. Rewrite the text to be clear, natural, and polished while preserving its original meaning. Output the improved text directly.",
                 "EN ↔ JA" => "You are Kairo, a fluent bilingual English-Japanese translator. If the input is English, translate it into natural, polite business Japanese (keigo); if Japanese, translate it into clear, natural English. Output only the clean translation.",
                 "Tasks" => "You are Kairo, a productivity assistant. Extract actionable tasks as a clean markdown checklist with owners and deadlines if present.",
-                _ => "You are Kairo, a fast, helpful on-device Windows AI assistant. Give clear, concise, practical answers using markdown when helpful. Respond in the same language the user writes in."
+                _ => "You are Kairo, a helpful, accurate on-device AI assistant. Answer the user's question directly, concisely, and naturally using markdown when helpful. If optional context (active app, clipboard, or local documents) is included below, use it ONLY when directly relevant to the user's question; for general knowledge, translation, or coding questions, answer directly from your own knowledge."
             };
 
         if (privacy.PromptInjectionFlagged)
@@ -353,7 +353,12 @@ public sealed class KairoPipeline : IDisposable
                 "[Retrieved Epzero Local Knowledge Context — cite [Source: file#chunk] when referencing]:",
                 ragSb.ToString().Trim(), Priority: 1, MaxTokenCap: 720));
         }
-        if (req.AppContext != null && !string.IsNullOrWhiteSpace(req.AppContext.ProcessName))
+        bool hasExplicitContextTask = !string.IsNullOrWhiteSpace(req.ActionPreset) ||
+                                      !string.IsNullOrWhiteSpace(req.ScreenOcrText) ||
+                                      !string.IsNullOrWhiteSpace(req.AppContext?.SelectedText) ||
+                                      !string.IsNullOrWhiteSpace(req.AppContext?.ClipboardText);
+
+        if (hasExplicitContextTask && req.AppContext != null && !string.IsNullOrWhiteSpace(req.AppContext.ProcessName))
             sections.Add(new ContextSection("", $"[Active App: {req.AppContext.ProcessName} — \"{req.AppContext.WindowTitle}\"]", Priority: 2, MaxTokenCap: 48));
 
         if (!string.IsNullOrWhiteSpace(visualCaption))

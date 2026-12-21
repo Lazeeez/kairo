@@ -298,7 +298,7 @@ public sealed class LocalRagEngine : IDisposable
     }
 
     public (IReadOnlyList<RagSearchHit> Hits, double SearchMs) Query(
-        string question, int topK = 3, double minSimilarity = 0.25, string mode = "hybrid", string? sourceTypeFilter = null)
+        string question, int topK = 3, double minSimilarity = 0.815, string mode = "hybrid", string? sourceTypeFilter = null)
     {
         if (_store.ChunkCount == 0 || !_embedder.IsAvailable || string.IsNullOrWhiteSpace(question))
             return ([], 0);
@@ -308,8 +308,10 @@ public sealed class LocalRagEngine : IDisposable
         if (qEmb.Length == 0) return ([], 0);
 
         var (rawHits, _, _) = _store.Search(qEmb, question, topK: Math.Max(topK * 2, 6), mode: mode, sourceTypeFilter: sourceTypeFilter);
+        // Multilingual E5-Small embeddings are anisotropic (unrelated pairs ~0.74-0.80, matches >=0.815).
+        // Gate strictly so unrelated general questions never inject spurious local documents.
         var filtered = rawHits
-            .Where(h => h.Similarity >= minSimilarity || h.RrfScore >= 0.015)
+            .Where(h => h.Similarity >= minSimilarity || (h.RrfScore >= 0.030 && h.Similarity >= 0.78))
             .Take(topK)
             .ToList();
 

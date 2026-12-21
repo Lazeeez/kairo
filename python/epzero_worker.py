@@ -35,16 +35,31 @@ class EpzeroBridge:
     def _open(self) -> None:
         self.store_dir.mkdir(parents=True, exist_ok=True)
         col_dir = str(self.store_dir / "collection")
-        self.col = epzero.Collection.open(
-            col_dir,
-            dim=self.dim,
-            metric="cosine",
-            text=True,
-            sync="always",
-            max_elements=65536,
-            M=16,
-            ef_construction=200,
-        )
+        try:
+            self.col = epzero.Collection.open(
+                col_dir,
+                dim=self.dim,
+                metric="cosine",
+                text=True,
+                sync="always",
+                max_elements=65536,
+                M=16,
+                ef_construction=200,
+                lock=True,
+            )
+        except Exception:
+            # Allow concurrent read/CLI access cleanly when Kairo.Daemon holds the primary lock
+            self.col = epzero.Collection.open(
+                col_dir,
+                dim=self.dim,
+                metric="cosine",
+                text=True,
+                sync="always",
+                max_elements=65536,
+                M=16,
+                ef_construction=200,
+                lock=False,
+            )
         if self.manifest_path.exists():
             try:
                 self.sources = json.loads(self.manifest_path.read_text(encoding="utf-8"))
