@@ -12,6 +12,7 @@ public partial class ModelManagerWindow : Window
     public ModelManagerWindow(ModelCatalog catalog)
     {
         InitializeComponent();
+        WindowThemeHelper.ApplyDarkWindowChrome(this);
         _catalog = catalog;
         LoadCatalog(verifyHashes: false);
     }

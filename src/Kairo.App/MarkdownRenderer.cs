@@ -14,13 +14,13 @@ namespace Kairo.App;
 /// </summary>
 public static class MarkdownRenderer
 {
-    private static readonly SolidColorBrush TextBrush = new(System.Windows.Media.Color.FromRgb(243, 244, 246));
+    private static readonly SolidColorBrush TextBrush = new(System.Windows.Media.Color.FromRgb(241, 245, 249));
     private static readonly SolidColorBrush HeadingBrush = new(System.Windows.Media.Color.FromRgb(165, 180, 252));
-    private static readonly SolidColorBrush InlineCodeBg = new(System.Windows.Media.Color.FromRgb(30, 41, 59));
+    private static readonly SolidColorBrush InlineCodeBg = new(System.Windows.Media.Color.FromRgb(26, 33, 48));
     private static readonly SolidColorBrush InlineCodeFg = new(System.Windows.Media.Color.FromRgb(94, 234, 212));
     private static readonly SolidColorBrush LinkBrush = new(System.Windows.Media.Color.FromRgb(96, 165, 250));
-    private static readonly SolidColorBrush CodeCardBg = new(System.Windows.Media.Color.FromRgb(11, 15, 23));
-    private static readonly SolidColorBrush CodeCardBorder = new(System.Windows.Media.Color.FromRgb(43, 51, 64));
+    private static readonly SolidColorBrush CodeCardBg = new(System.Windows.Media.Color.FromRgb(9, 11, 17));
+    private static readonly SolidColorBrush CodeCardBorder = new(System.Windows.Media.Color.FromRgb(35, 44, 63));
     private static readonly SolidColorBrush CodeTextFg = new(System.Windows.Media.Color.FromRgb(226, 232, 240));
     private static readonly SolidColorBrush KwBrush = new(System.Windows.Media.Color.FromRgb(192, 132, 252));
     private static readonly SolidColorBrush StrBrush = new(System.Windows.Media.Color.FromRgb(134, 239, 172));
@@ -43,8 +43,8 @@ public static class MarkdownRenderer
         var doc = new FlowDocument
         {
             PagePadding = new Thickness(2),
-            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
-            FontSize = 13.5,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontSize = 13.8,
             Foreground = TextBrush,
             Background = System.Windows.Media.Brushes.Transparent
         };

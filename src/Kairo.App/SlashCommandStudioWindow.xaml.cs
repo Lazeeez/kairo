@@ -11,6 +11,7 @@ public partial class SlashCommandStudioWindow : Window
     public SlashCommandStudioWindow(SlashCommandRegistry registry)
     {
         InitializeComponent();
+        WindowThemeHelper.ApplyDarkWindowChrome(this);
         _registry = registry;
         ReloadList();
     }

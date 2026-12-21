@@ -630,7 +630,7 @@ public partial class MainWindow : Window
             }
             if (_audio.StartRecording(maxSeconds: 20))
             {
-                VoiceBtn.Content = "⏹ Stop Mic";
+                VoiceBtnLabel.Text = "Stop Mic";
                 VoiceBtn.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(127, 29, 29));
                 VoiceMeterPanel.Visibility = Visibility.Visible;
                 VoiceLevelBar.Value = 0;
@@ -701,7 +701,7 @@ public partial class MainWindow : Window
         _voiceTimer?.Stop();
         _voiceTimer = null;
         VoiceMeterPanel.Visibility = Visibility.Collapsed;
-        VoiceBtn.Content = "⏳ Transcribing...";
+        VoiceBtnLabel.Text = "Transcribing...";
         VoiceBtn.IsEnabled = false;
 
         try
@@ -743,7 +743,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            VoiceBtn.Content = "🎤 Voice";
+            VoiceBtnLabel.Text = "Voice";
             VoiceBtn.ClearValue(BackgroundProperty);
             VoiceBtn.IsEnabled = true;
         }

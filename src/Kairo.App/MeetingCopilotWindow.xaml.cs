@@ -15,6 +15,7 @@ public partial class MeetingCopilotWindow : Window
     public MeetingCopilotWindow(KairoPipeline pipeline)
     {
         InitializeComponent();
+        WindowThemeHelper.ApplyDarkWindowChrome(this);
         _pipeline = pipeline;
         _loopback.OnAudioChunkReady += HandleAudioChunk;
         Closed += (_, _) => _loopback.Dispose();

@@ -14,6 +14,7 @@ public partial class KnowledgeBaseWindow : Window
     public KnowledgeBaseWindow(LocalRagEngine rag)
     {
         InitializeComponent();
+        WindowThemeHelper.ApplyDarkWindowChrome(this);
         _rag = rag;
         RefreshView();
     }
