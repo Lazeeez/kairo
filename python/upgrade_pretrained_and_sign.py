@@ -11,7 +11,6 @@ Downloads real pretrained multimodal ONNX models & signs models/manifest.json wi
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -19,20 +18,14 @@ from typing import Dict, List
 
 import numpy as np
 import onnxruntime as ort
-import requests
 
+from install_models import CLIP, download, fetch_pretrained, sha256_file
 from manifest_signing import load_manifest, save_manifest, sign_manifest
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT_DIR / "models"
 ONNX_DIR = MODELS_DIR / "onnx"
 ONNX_DIR.mkdir(parents=True, exist_ok=True)
-
-SILERO_URL = "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx"
-CLIP_VISION_URL = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_uint8.onnx"
-CLIP_TEXT_URL = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model_int8.onnx"
-CLIP_VOCAB_URL = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/vocab.json"
-CLIP_MERGES_URL = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/merges.txt"
 
 VISUAL_CONCEPTS = [
     ("code_editor_ide", "a screenshot of a source code editor or programming IDE with syntax highlighted code"),
@@ -58,30 +51,6 @@ VISUAL_CONCEPTS = [
     ("checkmark_approval_mark", "a hand-drawn checkmark or tick approval symbol"),
     ("question_mark_sketch", "a hand-drawn question mark symbol asking for explanation"),
 ]
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(4 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def download(url: str, dest: Path, label: str) -> None:
-    if dest.exists() and dest.stat().st_size > 0:
-        print(f"  [cached] {label} ({dest.stat().st_size / 1e6:.2f} MB)")
-        return
-    print(f"  Downloading {label}...")
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    with requests.get(url, stream=True, timeout=(30, 120)) as r:
-        r.raise_for_status()
-        with tmp.open("wb") as f:
-            for chunk in r.iter_content(chunk_size=1 << 20):
-                if chunk:
-                    f.write(chunk)
-    tmp.replace(dest)
-    print(f"  Saved {label} ({dest.stat().st_size / 1e6:.2f} MB)")
 
 
 # Minimal CLIP BPE tokenizer (exact OpenAI CLIP byte-level BPE for short concept prompts)
@@ -187,25 +156,24 @@ def precompute_clip_concept_embeddings(text_model_path: Path, vocab_path: Path, 
     print(f"  Saved {len(VISUAL_CONCEPTS)} CLIP text concept embeddings -> {out_path}")
 
 
+def ensure_clip_concepts() -> None:
+    concepts_path = ONNX_DIR / "clip_visual_concepts.json"
+    if concepts_path.exists():
+        return
+    text_model, vocab, merges = ONNX_DIR / "_clip_text_int8.onnx", ONNX_DIR / "_clip_vocab.json", ONNX_DIR / "_clip_merges.txt"
+    download(f"{CLIP}/onnx/text_model_int8.onnx", text_model)
+    download(f"{CLIP}/vocab.json", vocab)
+    download(f"{CLIP}/merges.txt", merges)
+    precompute_clip_concept_embeddings(text_model, vocab, merges, concepts_path)
+    for tmp in (text_model, vocab, merges):
+        tmp.unlink()
+
+
 def main():
     silero_path = ONNX_DIR / "silero_vad_v5.onnx"
     clip_vision_path = ONNX_DIR / "clip_vit_b32_vision_int8.onnx"
-    clip_text_tmp = ONNX_DIR / "_clip_text_int8.onnx"
-    clip_vocab_tmp = ONNX_DIR / "_clip_vocab.json"
-    clip_merges_tmp = ONNX_DIR / "_clip_merges.txt"
-    concepts_path = ONNX_DIR / "clip_visual_concepts.json"
-
-    download(SILERO_URL, silero_path, "Silero VAD v5 ONNX")
-    download(CLIP_VISION_URL, clip_vision_path, "CLIP ViT-B/32 Vision INT8 ONNX")
-
-    if not concepts_path.exists():
-        download(CLIP_TEXT_URL, clip_text_tmp, "CLIP ViT-B/32 Text INT8 ONNX (temp for embedding precompute)")
-        download(CLIP_VOCAB_URL, clip_vocab_tmp, "CLIP vocab.json")
-        download(CLIP_MERGES_URL, clip_merges_tmp, "CLIP merges.txt")
-        precompute_clip_concept_embeddings(clip_text_tmp, clip_vocab_tmp, clip_merges_tmp, concepts_path)
-        for tmp in (clip_text_tmp, clip_vocab_tmp, clip_merges_tmp):
-            if tmp.exists():
-                tmp.unlink()
+    fetch_pretrained("onnx/silero_", "onnx/clip_")
+    ensure_clip_concepts()
 
     # Inspect Silero VAD & CLIP Vision I/O tensor names so C# matches 100%
     s_vad = ort.InferenceSession(str(silero_path), providers=["CPUExecutionProvider"])

@@ -33,7 +33,7 @@ cd kairo
 
 Then press `Ctrl+Shift+Space`. Type `/` to see the built-in commands.
 
-Setup signs the model list with a key it creates on your PC and tells Kairo to trust that key. Kairo refuses to load a
+Setup checks every model against the signed list in this repository. Kairo checks again before it loads one, and refuses a
 model that has been changed or that nobody you trust has signed.
 
 ## How fast it is

@@ -3,13 +3,18 @@
     One-command first-run bootstrapper for Kairo v4.1 on Windows 11.
 .DESCRIPTION
     1. Installs Python dependencies including Epzero C++20 (`epzero`).
-    2. Downloads the pretrained models (checked against pinned SHA-256 hashes), trains the small
-       helper models, and signs the resulting catalog with a key created on this PC.
-    3. Builds Kairo.sln in Release mode, trusts that key, and runs xUnit + pytest verification.
+    2. Downloads every model and checks it against the published, signed catalog.
+    3. Builds Kairo.sln in Release mode and runs xUnit + pytest verification.
     4. Prints launch instructions (`.\Launch-Kairo.ps1`).
+.PARAMETER SkipModelDownload
+    Leaves the models folder alone and skips the checks that need it.
+.PARAMETER TrainHelperModels
+    Trains the four small helper models on this PC instead of downloading them. This installs PyTorch and
+    signs a model list of your own (models\manifest.local.json) with a key created on this PC.
 #>
 param(
     [switch]$SkipModelDownload,
+    [switch]$TrainHelperModels,
     [switch]$LaunchAfterSetup
 )
 
@@ -32,19 +37,22 @@ if (Test-Path "$env:USERPROFILE\.dotnet\dotnet.exe") {
 }
 Write-Host "[1/4] Using .NET SDK: $dotnet" -ForegroundColor Gray
 
-# 2. Install Python packages (Epzero C++20 + ONNX tooling)
+# 2. Install Python packages (Epzero C++20 + ONNX Runtime)
 Write-Host "[2/4] Ensuring Python packages (epzero, numpy, pytest, onnxruntime)..." -ForegroundColor Yellow
-Invoke-Step "Installing Python packages" { python -m pip install --quiet --upgrade epzero numpy pytest requests cryptography onnx onnxruntime onnxscript }
+Invoke-Step "Installing Python packages" { python -m pip install --quiet --upgrade epzero numpy pytest requests cryptography onnxruntime }
 
 # 3. Verify or provision local models
-if (-not $SkipModelDownload -and -not (Test-Path "models\qwen3-4b-directml-int4\model.onnx.data")) {
-    Write-Host "[3/4] Provisioning the local models (Qwen2.5-1.5B, Qwen3-4B, Phi-4-mini, Whisper, CLIP, Silero VAD, mBERT NER, ViT-GPT2, E5-Small)..." -ForegroundColor Yellow
-    Invoke-Step "Installing PyTorch (used to train the helper models)" { python -m pip install --quiet torch torchvision }
+if ($SkipModelDownload) {
+    Write-Host "[3/4] Skipping model download." -ForegroundColor Green
+} elseif ($TrainHelperModels) {
+    Write-Host "[3/4] Training the helper models and downloading the others..." -ForegroundColor Yellow
+    Invoke-Step "Installing PyTorch (used to train the helper models)" { python -m pip install --quiet torch torchvision onnx onnxscript }
     foreach ($script in "setup_models", "upgrade_pretrained_and_sign", "upgrade_phase_bc_models", "upgrade_v3_rag_model", "upgrade_qwen3_model") {
         Invoke-Step "python\$script.py" { python "python\$script.py" }
     }
 } else {
-    Write-Host "[3/4] Skipping model download." -ForegroundColor Green
+    Write-Host "[3/4] Downloading the models (about 9 GB) and checking them. Files that are already here are kept..." -ForegroundColor Yellow
+    Invoke-Step "Installing the models" { python python\install_models.py }
 }
 
 # 4. Build Release + Verify Tests + ECDSA P-256 Model Integrity
@@ -52,7 +60,7 @@ Write-Host "[4/4] Building Kairo.sln (Release) and running verification suites..
 Invoke-Step "Building Kairo.sln" { & $dotnet build Kairo.sln -c Release }
 $kairo = ".\src\Kairo.Cli\bin\Release\net8.0-windows10.0.19041.0\kairo.exe"
 if (Test-Path "models\manifest_pubkey.local.pem") {
-    Write-Host "      The catalog is signed with the key created on this PC. Trusting it for this Windows account." -ForegroundColor Gray
+    Write-Host "      This PC has its own model key. Trusting it for this Windows account." -ForegroundColor Gray
     Invoke-Step "Trusting the local model key" { & $kairo trust-key models\manifest_pubkey.local.pem }
 }
 Invoke-Step "C# tests" { & $dotnet test tests\Kairo.Tests\Kairo.Tests.csproj -c Release --no-build }

@@ -1,12 +1,12 @@
 """Reads, writes and signs the model catalog (ECDSA P-256) so Kairo accepts it.
 
-models/manifest.json is the published catalog and is tracked by Git. The small helper models are
-trained during setup and differ on every PC, so setup writes its catalog to models/manifest.local.json,
-which Git ignores and Kairo prefers. Only the holder of the release key changes the published one.
+models/manifest.json is the published catalog and is tracked by Git. Setup installs the models it lists.
+Helper models trained on this PC get other hashes, so their catalog is models/manifest.local.json, which
+Git ignores and Kairo prefers. Only the holder of the release key changes the published one.
 
 Kairo checks the signature against the release key compiled into the app, or against keys the user
-trusted on this PC. Anyone who builds the models locally signs with their own key, stored in models/signing_private.pem, and then runs
-`kairo trust-key models/manifest_pubkey.local.pem` once.
+trusted on this PC. Anyone who trains the models signs with their own key, stored in
+models/signing_private.pem, and then runs `kairo trust-key models/manifest_pubkey.local.pem` once.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ LOCAL = "manifest.local.json"
 
 # Hashes of the third-party files in the official catalog. Setup downloads them from repositories
 # that others control, so a changed file must stop setup rather than be signed as if it were ours.
-# (The small intent, ink, audio and ResNet models are trained or exported locally and vary.)
+# (The intent, ink, audio and ResNet models are Kairo's own and are listed in the published catalog.)
 PRETRAINED_SHA256 = {
     "onnx/clip_vit_b32_vision_int8.onnx": "b95448754a6ae56964ec80c570c80bb9863787ee85f51b664abed8c0e5f22a7a",
     "onnx/mbert_ner_uint8.onnx": "d40fa71192abfa38e5e4704fc9933334397ba5a01c74337462b35a2a234c7379",

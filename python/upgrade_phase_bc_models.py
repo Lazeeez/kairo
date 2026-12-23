@@ -9,14 +9,12 @@ adds multi-silicon target_arch metadata to models/manifest.json, and re-signs wi
 
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
-import requests
 
+from install_models import fetch_pretrained, sha256_file
 from manifest_signing import load_manifest, save_manifest, sign_manifest
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -24,52 +22,12 @@ MODELS_DIR = ROOT_DIR / "models"
 ONNX_DIR = MODELS_DIR / "onnx"
 ONNX_DIR.mkdir(parents=True, exist_ok=True)
 
-NER_BASE = "https://huggingface.co/Xenova/bert-base-multilingual-cased-ner-hrl/resolve/main"
-VLM_BASE = "https://huggingface.co/Xenova/vit-gpt2-image-captioning/resolve/main"
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(4 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def download(url: str, dest: Path, label: str) -> None:
-    if dest.exists() and dest.stat().st_size > 0:
-        print(f"  [cached] {label} ({dest.stat().st_size / 1e6:.2f} MB)", flush=True)
-        return
-    print(f"  Downloading {label}...", flush=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    with requests.get(url, stream=True, timeout=(30, 180)) as r:
-        r.raise_for_status()
-        with tmp.open("wb") as f:
-            for chunk in r.iter_content(chunk_size=1 << 20):
-                if chunk:
-                    f.write(chunk)
-    tmp.replace(dest)
-    print(f"  Saved {label} ({dest.stat().st_size / 1e6:.2f} MB)", flush=True)
-
 
 def main():
     ner_model = ONNX_DIR / "mbert_ner_uint8.onnx"
-    ner_vocab = ONNX_DIR / "mbert_ner_vocab.txt"
-    ner_cfg = ONNX_DIR / "mbert_ner_config.json"
-
     vlm_enc = ONNX_DIR / "vit_gpt2_encoder_q8.onnx"
     vlm_dec = ONNX_DIR / "vit_gpt2_decoder_q8.onnx"
-    vlm_vocab = ONNX_DIR / "vit_gpt2_vocab.json"
-    vlm_cfg = ONNX_DIR / "vit_gpt2_config.json"
-
-    download(f"{NER_BASE}/onnx/model_uint8.onnx", ner_model, "mBERT Multilingual NER (QUInt8)")
-    download(f"{NER_BASE}/vocab.txt", ner_vocab, "mBERT NER vocab.txt")
-    download(f"{NER_BASE}/config.json", ner_cfg, "mBERT NER config.json")
-
-    download(f"{VLM_BASE}/onnx/encoder_model_quantized.onnx", vlm_enc, "ViT-GPT2 Encoder (QUInt8)")
-    download(f"{VLM_BASE}/onnx/decoder_model_quantized.onnx", vlm_dec, "ViT-GPT2 Decoder (QUInt8)")
-    download(f"{VLM_BASE}/vocab.json", vlm_vocab, "ViT-GPT2 vocab.json")
-    download(f"{VLM_BASE}/config.json", vlm_cfg, "ViT-GPT2 config.json")
+    fetch_pretrained("onnx/mbert_", "onnx/vit_gpt2_")
 
     # Smoke-test exact I/O names & verify execution on x64 CPU
     s_ner = ort.InferenceSession(str(ner_model), providers=["CPUExecutionProvider"])

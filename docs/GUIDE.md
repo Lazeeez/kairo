@@ -120,8 +120,11 @@ To see Kairo's own events in Windows Performance Analyzer, record with
 ## When something goes wrong
 
 - **"Model files are missing".** The models are too large for Git. Run `.\Setup-Kairo.ps1`.
-- **Kairo refuses a model.** Its file changed, or the key that signed it is not trusted. If you rebuilt the models
-  yourself, run `kairo trust-key models\manifest_pubkey.local.pem`.
+- **Kairo refuses a model.** Its file changed, or the key that signed it is not trusted. Run `.\Setup-Kairo.ps1` to
+  download damaged files again.
+- **You want to train the four small helper models yourself.** Run `.\Setup-Kairo.ps1 -TrainHelperModels`. It installs
+  PyTorch and signs a model list of your own, `models\manifest.local.json`, with a key made on your PC. To go back to the
+  published models, delete that file and run setup again.
 - **The first answer is slow.** Kairo checks each model file once after it starts. In four tests this added 2 to 9
   seconds.
 - **Anything else.** Run `kairo diagnose`, look at what is in the file, and attach it to a

@@ -6,7 +6,7 @@ publish/
 *.suo
 .vs/
 
-# Large model weights (reproducible via `python python/setup_models.py`)
+# Large model weights (downloaded by `python python/install_models.py`)
 models/phi-3.5-mini-int4/
 models/phi-3-mini-directml-int4/
 models/phi-4-mini-directml-int4/

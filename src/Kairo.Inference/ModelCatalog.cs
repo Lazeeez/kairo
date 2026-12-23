@@ -10,8 +10,8 @@ namespace Kairo.Inference;
 /// Manages versioned ONNX/GenAI/Whisper models from the model catalog and caches ONNX
 /// InferenceSessions with LRU eviction. Every model passes <see cref="EnsureTrusted"/> before it is
 /// loaded: the manifest must be signed by a trusted key and the files must match its SHA-256 hashes.
-/// Setup trains the small models, so their hashes differ on every PC. It lists them in
-/// manifest.local.json, which is used instead of the published manifest.json when it exists.
+/// A PC that trained its own small models lists them in manifest.local.json, which is used
+/// instead of the published manifest.json when it exists.
 /// </summary>
 public sealed class ModelCatalog : IDisposable
 {

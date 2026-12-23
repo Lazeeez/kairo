@@ -1,5 +1,6 @@
 """
-Kairo Model Setup, Export, Quantization & Manifest Generator.
+Trains Kairo's helper models and writes a new model catalog. Setup does not need this: it runs
+install_models.py, which downloads the published models. Use Setup-Kairo.ps1 -TrainHelperModels.
 
 Sets up all local on-device AI models used by Kairo:
   1. Phi-3.5-mini-instruct ONNX INT4 AWQ (DirectML GPU + CPU compatible via ONNX Runtime GenAI)
@@ -29,7 +30,6 @@ from typing import Dict, List, Tuple
 import numpy as np
 import onnxruntime as ort
 from onnxruntime.quantization import QuantType, quantize_dynamic
-import requests
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -50,32 +50,6 @@ WHISPER_DIR = MODELS_DIR / "whisper"
 
 for d in (ONNX_DIR, QWEN_DIR, PHI4_DIR, WHISPER_DIR):
     d.mkdir(parents=True, exist_ok=True)
-
-QWEN_BASE_URL = "https://huggingface.co/keystone-systems/Qwen2.5-1.5B-Instruct-onnx-dml-int4/resolve/main"
-QWEN_FILES = [
-    "genai_config.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "chat_template.jinja",
-    "model.onnx",
-    "model.onnx.data",
-]
-
-PHI4_BASE_URL = "https://huggingface.co/microsoft/Phi-4-mini-instruct-onnx/resolve/main/gpu/gpu-int4-rtn-block-32"
-PHI4_FILES = [
-    "genai_config.json",
-    "config.json",
-    "added_tokens.json",
-    "merges.txt",
-    "vocab.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "special_tokens_map.json",
-    "model.onnx",
-    "model.onnx.data",
-]
-
-WHISPER_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
 
 INTENT_LABELS = [
     "summarize",
@@ -110,64 +84,6 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(4 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def download_file(url: str, dest: Path, label: str, max_retries: int = 12) -> None:
-    expected = 0
-    try:
-        head = requests.head(url, allow_redirects=True, timeout=20)
-        expected = int(head.headers.get("Content-Length", "0"))
-    except Exception:
-        pass
-
-    if dest.exists() and dest.stat().st_size > 0:
-        if expected == 0 or dest.stat().st_size == expected:
-            print(f"    [cached] {label} ({dest.stat().st_size / 1e6:.1f} MB)", flush=True)
-            return
-
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    for attempt in range(1, max_retries + 1):
-        existing = tmp.stat().st_size if tmp.exists() else 0
-        if expected > 0 and existing >= expected:
-            tmp.replace(dest)
-            print(f"    Saved {label} ({dest.stat().st_size / 1e6:.1f} MB)", flush=True)
-            return
-
-        headers = {"Range": f"bytes={existing}-"} if existing > 0 else {}
-        if existing > 0:
-            print(f"    Resuming {label} from {existing / 1e6:.1f} MB (attempt {attempt})...", flush=True)
-        else:
-            print(f"    Downloading {label} ...", flush=True)
-
-        try:
-            with requests.get(url, headers=headers, stream=True, timeout=(30, 120)) as r:
-                if r.status_code == 416 and expected > 0 and existing >= expected:
-                    tmp.replace(dest)
-                    return
-                r.raise_for_status()
-                mode = "ab" if (existing > 0 and r.status_code == 206) else "wb"
-                downloaded = existing if mode == "ab" else 0
-                total = expected if expected > 0 else (downloaded + int(r.headers.get("Content-Length", "0")))
-                last_pct = int(100 * downloaded / total) - 5 if total > 0 else -10
-                with tmp.open(mode) as f:
-                    for chunk in r.iter_content(chunk_size=1 << 20):
-                        if chunk:
-                            f.write(chunk)
-                            downloaded += len(chunk)
-                            if total > 0:
-                                pct = int(100 * downloaded / total)
-                                if pct >= last_pct + 10:
-                                    print(f"      {label}: {pct}% ({downloaded / 1e6:.1f} / {total / 1e6:.1f} MB)", flush=True)
-                                    last_pct = pct
-            if expected == 0 or tmp.stat().st_size >= expected:
-                tmp.replace(dest)
-                print(f"    Saved {label} ({dest.stat().st_size / 1e6:.1f} MB)", flush=True)
-                return
-        except Exception as exc:
-            print(f"    [retry {attempt}/{max_retries}] {label}: {exc}", flush=True)
-            time.sleep(min(10, 2 * attempt))
-
-    raise RuntimeError(f"Failed to download {label} after {max_retries} attempts.")
 
 
 def tokenize_text(text: str) -> List[str]:
@@ -603,21 +519,10 @@ def build_vision_resnet() -> List[Dict]:
 
 def download_foundation_models() -> List[Dict]:
     print("[5/5] Downloading Qwen2.5-1.5B (Fast DML), Phi-4-mini (Smart DML), and Whisper Base...")
-    for fname in QWEN_FILES:
-        download_file(f"{QWEN_BASE_URL}/{fname}", QWEN_DIR / fname, f"Qwen2.5-1.5B/{fname}")
+    from install_models import fetch_pretrained  # here, because CI imports this file as python.setup_models
 
-    # Strip non-standard keys unsupported by ONNX Runtime GenAI 0.14+ schema
-    qwen_cfg_path = QWEN_DIR / "genai_config.json"
-    qwen_cfg = json.loads(qwen_cfg_path.read_text(encoding="utf-8"))
-    for k in ("bot_token_id", "eot_token_id"):
-        qwen_cfg.get("model", {}).pop(k, None)
-    qwen_cfg_path.write_text(json.dumps(qwen_cfg, indent=4), encoding="utf-8")
-
-    for fname in PHI4_FILES:
-        download_file(f"{PHI4_BASE_URL}/{fname}", PHI4_DIR / fname, f"Phi-4-mini/{fname}")
-
+    fetch_pretrained("qwen2.5-1.5b-directml-int4/", "phi-4-mini-directml-int4/", "whisper/")
     whisper_path = WHISPER_DIR / "ggml-base.bin"
-    download_file(WHISPER_URL, whisper_path, "Whisper/ggml-base.bin")
 
     q_model, q_data = QWEN_DIR / "model.onnx", QWEN_DIR / "model.onnx.data"
     p_model, p_data = PHI4_DIR / "model.onnx", PHI4_DIR / "model.onnx.data"

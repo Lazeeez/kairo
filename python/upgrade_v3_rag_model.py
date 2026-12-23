@@ -7,14 +7,13 @@ with ECDSA P-256.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
-import requests
 
+from install_models import E5, download, fetch_pretrained, sha256_file
 from manifest_signing import load_manifest, save_manifest, sign_manifest
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -22,37 +21,7 @@ MODELS_DIR = ROOT_DIR / "models"
 ONNX_DIR = MODELS_DIR / "onnx"
 ONNX_DIR.mkdir(parents=True, exist_ok=True)
 
-ME5_BASE = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/main"
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(4 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def download(url: str, dest: Path, label: str) -> None:
-    if dest.exists() and dest.stat().st_size > 0:
-        print(f"  [cached] {label} ({dest.stat().st_size / 1e6:.2f} MB)", flush=True)
-        return
-    print(f"  Downloading {label}...", flush=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    with requests.get(url, stream=True, timeout=(30, 180)) as r:
-        r.raise_for_status()
-        with tmp.open("wb") as f:
-            for chunk in r.iter_content(chunk_size=1 << 20):
-                if chunk:
-                    f.write(chunk)
-    tmp.replace(dest)
-    print(f"  Saved {label} ({dest.stat().st_size / 1e6:.2f} MB)", flush=True)
-
-
 def extract_compact_vocab(tokenizer_json: Path, out_vocab_path: Path) -> None:
-    if out_vocab_path.exists():
-        print(f"  [cached] {out_vocab_path.name}", flush=True)
-        return
     data = json.loads(tokenizer_json.read_text(encoding="utf-8"))
     vocab_list = data["model"]["vocab"]
     # Store piece -> id as clean JSON dictionary for ultra-fast C# loading
@@ -61,17 +30,20 @@ def extract_compact_vocab(tokenizer_json: Path, out_vocab_path: Path) -> None:
     print(f"  Extracted {len(vocab_map)} SentencePiece pieces -> {out_vocab_path.name}", flush=True)
 
 
+def ensure_e5_vocab() -> None:
+    vocab_path = ONNX_DIR / "me5_vocab.json"
+    if vocab_path.exists():
+        return
+    tokenizer = ONNX_DIR / "_me5_tokenizer.json"
+    download(f"{E5}/tokenizer.json", tokenizer)
+    extract_compact_vocab(tokenizer, vocab_path)
+    tokenizer.unlink()
+
+
 def main():
     model_path = ONNX_DIR / "multilingual_e5_small_uint8.onnx"
-    tok_tmp = ONNX_DIR / "_me5_tokenizer.json"
-    vocab_path = ONNX_DIR / "me5_vocab.json"
-
-    download(f"{ME5_BASE}/onnx/model_uint8.onnx", model_path, "Multilingual E5-Small (QUInt8)")
-    if not vocab_path.exists():
-        download(f"{ME5_BASE}/tokenizer.json", tok_tmp, "Multilingual E5 tokenizer.json")
-        extract_compact_vocab(tok_tmp, vocab_path)
-        if tok_tmp.exists():
-            tok_tmp.unlink()
+    fetch_pretrained("onnx/multilingual_e5_")
+    ensure_e5_vocab()
 
     sess = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
     inps = [(i.name, i.shape, i.type) for i in sess.get_inputs()]
