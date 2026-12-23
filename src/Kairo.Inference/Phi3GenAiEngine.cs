@@ -7,7 +7,7 @@ namespace Kairo.Inference;
 
 /// <summary>
 /// Manages local ONNX Runtime GenAI DirectML SLMs with:
-///   - Exclusive VRAM residency across Fast (Qwen2.5-1.5B, 1.34 GB) and Smart (Phi-4-mini 3.8B, 3.41 GB)
+///   - Exclusive VRAM residency across Fast (Qwen2.5-1.5B, 1.34 GB) and Smart (Qwen3-4B, 3.05 GB, or Phi-4-mini 3.8B, 3.41 GB)
 ///   - Persistent Cross-Turn KV-Cache reuse per ThreadId (appends only delta turn tokens on follow-ups!)
 ///   - Automatic CPU fallback & ETW model-load telemetry
 /// </summary>
@@ -18,6 +18,7 @@ public sealed class LocalSlmEngine : IDisposable
     public const string Phi4ModelId = "phi-4-mini-int4-dml";
 
     private readonly string _modelsRoot;
+    private readonly Action<string> _ensureTrusted;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<string> _dmlFailedModels = new(StringComparer.OrdinalIgnoreCase);
 
@@ -54,9 +55,12 @@ public sealed class LocalSlmEngine : IDisposable
         catch { }
     }
 
-    public LocalSlmEngine(string modelsRoot)
+    /// <param name="modelsRoot">Folder holding the model directories.</param>
+    /// <param name="ensureTrusted">Called with the model ID before its files are loaded; throws to refuse.</param>
+    public LocalSlmEngine(string modelsRoot, Action<string> ensureTrusted)
     {
         _modelsRoot = modelsRoot;
+        _ensureTrusted = ensureTrusted;
     }
 
     public string GetModelDirectory(string modelId) => modelId switch
@@ -111,7 +115,8 @@ public sealed class LocalSlmEngine : IDisposable
 
         string modelDir = GetModelDirectory(modelId);
         if (!ModelExists(modelId))
-            throw new FileNotFoundException($"Local SLM weights not found in '{modelDir}'. Run python/setup_models.py first.");
+            throw new FileNotFoundException($"Local SLM weights not found in '{modelDir}'. {ModelCatalog.InstallHint}");
+        _ensureTrusted(modelId);
 
         if (wantDml)
         {

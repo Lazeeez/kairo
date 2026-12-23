@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Kairo v4.0 — On-Device Windows Multimodal AI Architecture &amp; Benchmark Showcase</title>
+<title>Kairo v4.1 — On-Device Windows Multimodal AI Architecture &amp; Benchmark Showcase</title>
 <style>
   :root {
     --bg: #0b0e14;
@@ -94,43 +94,43 @@
 <div class="wrap">
   <header>
     <div class="badge-row">
-      <span class="badge teal">Windows 11 · DirectML GPU + Multi-Silicon EP</span>
+      <span class="badge teal">Windows 11 · DirectML GPU with CPU fallback</span>
       <span class="badge">C# (.NET 8) + C++20 (Epzero) + Python</span>
       <span class="badge">18 ECDSA P-256 Signed Local Models</span>
       <span class="badge amber">Measured on i5-13420H + RTX 4050 6GB</span>
     </div>
     <h1>Kairo v4.1 — On-Device Windows Multimodal AI Command Bar</h1>
     <p class="subtitle">
-      A daily-driver local-first AI PC runtime combining Dual-SLM DirectML Graph Capture, Epzero C++20 AVX2 HNSW + BM25 hybrid RAG,
+      A daily-driver local-first AI PC runtime combining three local language models on DirectML, Epzero C++20 AVX2 HNSW + BM25 hybrid RAG,
       dual-channel WASAPI Meeting Copilot, game-aware idle VRAM reclamation, Japanese/English PII guardrails, and native Windows ETW/WPA profiling.
     </p>
   </header>
 
   <div class="kpi-grid">
     <div class="kpi">
-      <div class="val">106.1 tok/s</div>
+      <div class="val">107.1 tok/s</div>
       <div class="lbl">Peak Local SLM Decode Speed</div>
-      <div class="sub">Qwen2.5-1.5B INT4 DirectML · 12–19× faster than CPU</div>
+      <div class="sub">Qwen2.5-1.5B INT4 DirectML · 91.9 tok/s on average, about 12× the CPU</div>
     </div>
     <div class="kpi">
-      <div class="val">100% pass@1</div>
-      <div class="lbl">Sandboxed Python Code CI Gate</div>
-      <div class="sub">Phi-4-mini 3.8B adds +20% EN↔JA business keigo quality</div>
+      <div class="val">96 / 86 / 75%</div>
+      <div class="lbl">Qwen3-4B, Phi-4-mini and Qwen2.5-1.5B on 8 Prompts</div>
+      <div class="sub">One run each, mostly keyword scoring. A smoke test, not a benchmark</div>
     </div>
     <div class="kpi">
-      <div class="val">8.56× TTFT</div>
-      <div class="lbl">CPU/Battery KV-Cache Speedup</div>
-      <div class="sub">3,477 ms → 406 ms on follow-up via <code>Generator.RewindTo()</code></div>
+      <div class="val">8.0× TTFT</div>
+      <div class="lbl">KV-Cache Speedup, CPU Only</div>
+      <div class="sub">3,396 ms → 424 ms on a follow-up via <code>Generator.RewindTo()</code></div>
     </div>
     <div class="kpi">
-      <div class="val">0.62 ms</div>
+      <div class="val">2.9 ms</div>
       <div class="lbl">Epzero C++20 P95 @ 25K Chunks</div>
-      <div class="sub">AVX2 HNSW + BM25 Hybrid RRF + Crash-Safe CRC32C WAL</div>
+      <div class="sub">Index search on random vectors, 99.0% recall@10, with the settings Kairo uses</div>
     </div>
     <div class="kpi">
-      <div class="val">18 / 18</div>
-      <div class="lbl">Signed Local Models Verified</div>
-      <div class="sub">Qwen3-4B (2025) + Phi-4-mini + Qwen2.5-1.5B · ECDSA P-256</div>
+      <div class="val">18 models</div>
+      <div class="lbl">In the Signed Catalog</div>
+      <div class="sub">ECDSA P-256 signature and SHA-256 hashes checked before a model loads</div>
     </div>
   </div>
 
@@ -160,7 +160,7 @@
       </div>
       <div class="arch-layer">
         <div class="title">4. Local Multimodal Inference &amp; Storage Plane (Kairo.Inference + Epzero C++20)</div>
-        <div class="items"><strong>Dual-SLM GenAI DirectML:</strong> Qwen2.5-1.5B (1.34 GB) + Phi-4-mini 3.8B (3.41 GB) with Persistent Cross-Turn KV-Cache · <strong>Speech:</strong> Silero VAD v5 + Whisper Base (EN/JA) · <strong>Vision:</strong> CLIP ViT-B/32 QUInt8 + ViT-GPT2 VLM · <strong>Embeddings &amp; Vector DB:</strong> Multilingual E5-Small (384-dim) → <strong>Epzero 1.4.0 C++20</strong> (AVX2 HNSW + BM25 Hybrid RRF + CRC32C WAL) · <strong>Silicon EP Chain:</strong> QNN → OpenVINO → DirectML → CPU</div>
+        <div class="items"><strong>GenAI DirectML:</strong> Qwen2.5-1.5B (1.34 GB), Qwen3-4B (3.05 GB) and Phi-4-mini 3.8B (3.41 GB), one loaded at a time, with a cross-turn KV-cache on the CPU only · <strong>Speech:</strong> Silero VAD v5 + Whisper Base (EN/JA) · <strong>Vision:</strong> CLIP ViT-B/32 QUInt8 + ViT-GPT2 VLM · <strong>Embeddings &amp; Vector DB:</strong> Multilingual E5-Small (384-dim) → <strong>Epzero 1.4.0 C++20</strong> (AVX2 HNSW + BM25 Hybrid RRF + CRC32C WAL) · <strong>Execution:</strong> DirectML GPU with CPU fallback (NPUs not supported yet)</div>
       </div>
     </div>
   </div>
@@ -168,21 +168,22 @@
   <!-- TAB 2: BENCHMARKS -->
   <div id="tab-bench" class="panel">
     <div class="card">
-      <h2>Dual-SLM Throughput Comparison (RTX 4050 6GB DirectML vs i5-13420H CPU)</h2>
-      <div class="bar-row"><span>Qwen2.5-1.5B DirectML (Fast)</span><div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--teal)"></div></div><strong>106.1 tok/s</strong></div>
-      <div class="bar-row"><span>Phi-4-mini 3.8B DirectML (Smart)</span><div class="bar-track"><div class="bar-fill" style="width:54%;background:var(--indigo)"></div></div><strong>57.4 tok/s</strong></div>
-      <div class="bar-row"><span>Qwen2.5-1.5B CPU Baseline</span><div class="bar-track"><div class="bar-fill" style="width:8.5%;background:#64748b"></div></div><strong>~8.5 tok/s</strong></div>
-      <div class="bar-row"><span>Phi-3.5-mini (If-node fallback)</span><div class="bar-track"><div class="bar-fill" style="width:3.1%;background:var(--rose)"></div></div><strong>3.3 tok/s</strong></div>
+      <h2>Average Decode Speed (RTX 4050 6GB DirectML vs i5-13420H CPU)</h2>
+      <div class="bar-row"><span>Qwen2.5-1.5B DirectML (Fast)</span><div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--teal)"></div></div><strong>91.9 tok/s</strong></div>
+      <div class="bar-row"><span>Phi-4-mini 3.8B DirectML</span><div class="bar-track"><div class="bar-fill" style="width:60%;background:var(--amber)"></div></div><strong>55.1 tok/s</strong></div>
+      <div class="bar-row"><span>Qwen3-4B DirectML (Smart)</span><div class="bar-track"><div class="bar-fill" style="width:52.1%;background:var(--indigo)"></div></div><strong>47.9 tok/s</strong></div>
+      <div class="bar-row"><span>Qwen2.5-1.5B CPU Baseline</span><div class="bar-track"><div class="bar-fill" style="width:8.6%;background:#64748b"></div></div><strong>7.9 tok/s</strong></div>
+      <div class="bar-row"><span>Phi-3.5-mini (If-node fallback)</span><div class="bar-track"><div class="bar-fill" style="width:3.6%;background:var(--rose)"></div></div><strong>3.3 tok/s</strong></div>
 
       <h3>CPU vs GPU Workload Crossover (Measured ONNX Helpers)</h3>
       <table>
         <thead><tr><th>Model</th><th>Size</th><th>CPU P95</th><th>DirectML GPU P95</th><th>Routing Decision</th></tr></thead>
         <tbody>
-          <tr><td>Intent / Privacy Transformer</td><td>&lt; 2 MB</td><td class="pill-ok">0.41 ms</td><td>1.76 ms</td><td>Pin to CPU EP (4.3× faster; avoids PCIe dispatch tax)</td></tr>
-          <tr><td>Ink Gesture &amp; Audio VAD CNN</td><td>&lt; 1 MB</td><td class="pill-ok">0.55 ms</td><td>2.10 ms</td><td>Pin to CPU EP (sub-ms, zero VRAM)</td></tr>
-          <tr><td>CLIP ViT-B/32 &amp; mBERT NER (QUInt8)</td><td>88–178 MB</td><td class="pill-ok">~25–45 ms</td><td>N/A (QUInt8)</td><td>CPU INT8 — preserves 5.15 GB VRAM for SLMs</td></tr>
-          <tr><td><strong>Qwen2.5-1.5B Multi-Turn KV-Cache</strong></td><td>CPU Battery-Saver</td><td class="pill-ok">406 ms TTFT (8.56×)</td><td>359 ms (DirectML)</td><td><code>Generator.RewindTo()</code> reuses KV-cache on CPU (3,477 → 406 ms); DML recreates cleanly</td></tr>
-          <tr><td>Qwen2.5-1.5B / Phi-4-mini (INT4)</td><td>1.34–3.41 GB</td><td>3.3–8.5 tok/s</td><td class="pill-ok">48.7–106.1 tok/s</td><td>DirectML GPU with exclusive residency + idle eviction</td></tr>
+          <tr><td>Intent / Privacy Transformer</td><td>&lt; 2 MB</td><td class="pill-ok">0.41 ms</td><td>1.81 ms</td><td>Run on the CPU (4.4× faster). Estimates sensitivity and complexity. Intent comes from rules and examples: 80% right on 80 held-out prompts</td></tr>
+          <tr><td>Ink Gesture CNN</td><td>&lt; 1 MB</td><td class="pill-ok">0.19 ms</td><td>0.65 ms</td><td>Run on the CPU</td></tr>
+          <tr><td>CLIP ViT-B/32 &amp; mBERT NER (QUInt8)</td><td>88–178 MB</td><td>Not benchmarked</td><td>Not benchmarked</td><td>Run on the CPU to leave VRAM for the language models</td></tr>
+          <tr><td><strong>Qwen2.5-1.5B Multi-Turn KV-Cache</strong></td><td>CPU Battery-Saver</td><td class="pill-ok">424 ms TTFT (8.0×)</td><td>Not supported</td><td><code>Generator.RewindTo()</code> reuses the KV-cache on the CPU (3,396 → 424 ms). On DirectML every turn is processed again</td></tr>
+          <tr><td>Language models (INT4)</td><td>1.34–3.41 GB</td><td>7.9 tok/s (Qwen2.5-1.5B)</td><td class="pill-ok">44.4–107.1 tok/s</td><td>DirectML GPU with exclusive residency + idle eviction</td></tr>
         </tbody>
       </table>
     </div>
@@ -198,18 +199,19 @@
         <code>FileSystemWatcher</code> auto-sync, and crash-safe <strong>CRC32C Write-Ahead Logs</strong>.
       </p>
       <table>
-        <thead><tr><th>Indexed Chunks (384-dim)</th><th>Flat BLAS Scan P95</th><th>Epzero C++20 AVX2 HNSW P95</th><th>Mean Speedup</th><th>Recall@10</th><th>Build Time</th></tr></thead>
+        <thead><tr><th>Indexed Chunks (384-dim)</th><th>Flat BLAS Scan P95</th><th>Epzero <code>recall=0.95</code> P95</th><th>Recall@10</th><th>Build Time</th><th>Kairo setting P95</th><th>Kairo setting Recall@10</th></tr></thead>
         <tbody>
-          <tr><td>500 chunks</td><td>0.017 ms</td><td>0.041 ms</td><td>0.70× (L2 cache crossover)</td><td>91.0%</td><td>243.8 ms</td></tr>
-          <tr><td>2,500 chunks</td><td>0.136 ms</td><td class="pill-ok">0.061 ms</td><td class="pill-ok">2.02×</td><td>87.8%</td><td>2.19 s</td></tr>
-          <tr><td>10,000 chunks</td><td>0.347 ms</td><td class="pill-ok">0.214 ms</td><td class="pill-ok">1.31×</td><td class="pill-ok">94.2%</td><td>3.08 s</td></tr>
-          <tr><td>25,000 chunks</td><td>0.906 ms</td><td class="pill-ok">0.624 ms</td><td class="pill-ok">1.43×</td><td class="pill-ok">94.3%</td><td>7.64 s</td></tr>
+          <tr><td>500 chunks</td><td>0.058 ms</td><td>0.017 ms</td><td>91.1%</td><td>0.25 s</td><td>0.10 ms</td><td class="pill-ok">100.0%</td></tr>
+          <tr><td>2,500 chunks</td><td>0.118 ms</td><td>0.065 ms</td><td>87.2%</td><td>2.20 s</td><td>0.53 ms</td><td class="pill-ok">100.0%</td></tr>
+          <tr><td>10,000 chunks</td><td>0.437 ms</td><td>0.259 ms</td><td>93.3%</td><td>3.18 s</td><td>1.67 ms</td><td class="pill-ok">100.0%</td></tr>
+          <tr><td>25,000 chunks</td><td>0.931 ms</td><td>0.695 ms</td><td>95.3%</td><td>8.20 s</td><td>2.94 ms</td><td class="pill-ok">99.0%</td></tr>
         </tbody>
       </table>
-      <h3>Why Hybrid HNSW + BM25 Beats Pure Vector Search on Desktop Files</h3>
+      <p style="font-size:13px;color:#cbd5e1">Measured on random vectors, the hardest case for this kind of index. Search quality on real documents has not been measured. At these sizes an exact scan is as fast or faster than the careful setting Kairo uses. Epzero is there for crash-safe storage, updates and keyword search.</p>
+      <h3>Why Kairo Combines Vector and Keyword Search</h3>
       <p style="font-size:13px;color:#cbd5e1;margin:0">
         Dense <code>multilingual-e5-small</code> embeddings handle cross-lingual EN↔JA semantic queries (e.g., asking in Japanese about an English thermal spec),
-        while Epzero's native BM25 index nails exact tokens like error codes (<code>ERR_NVML_82C</code>, <code>0x80070005</code>), Win32 APIs, and part numbers—fused via RRF in a single sub-millisecond call.
+        while Epzero's native BM25 index nails exact tokens like error codes (<code>ERR_NVML_82C</code>, <code>0x80070005</code>), Win32 APIs, and part numbers. Reciprocal rank fusion merges the two result lists.
       </p>
     </div>
   </div>
@@ -218,7 +220,7 @@
   <div id="tab-sim" class="panel">
     <div class="card">
       <h2>Interactive HybridRouter &amp; VRAM Watchdog Simulator</h2>
-      <p style="color:var(--muted);font-size:13px;margin-top:0">Test the exact deterministic routing &amp; thermal/VRAM guardrails implemented in <code>HybridRouter.cs</code> and <code>LocalSlmEngine.cs</code>.</p>
+      <p style="color:var(--muted);font-size:13px;margin-top:0">A simplified copy of the rules in <code>HybridRouter.cs</code>, with cloud escalation off and no model loaded yet.</p>
       <div class="grid-2">
         <div class="sim-box">
           <div class="ctrl">
@@ -226,7 +228,7 @@
             <select id="simTask" onchange="updateSim()">
               <option value="quick">Quick Summary / General Q&amp;A</option>
               <option value="ja">EN ↔ JA Business Keigo Translation</option>
-              <option value="code">Complex Code Explanation / Debug</option>
+              <option value="code">Explain Code Preset</option>
               <option value="pii">Prompt with JP MyNumber / API Key (PII)</option>
             </select>
           </div>
@@ -264,10 +266,10 @@
         <thead><tr><th>ADR</th><th>Problem Discovered on Real Hardware</th><th>Measured Architectural Solution</th></tr></thead>
         <tbody>
           <tr><td><strong>ADR-001</strong></td><td>Separating always-on OS hotkey UX from heavy ONNX/SLM memory</td><td>Split <code>Kairo.App</code> (WPF) + <code>Kairo.Daemon</code> over per-user Windows SID ACL Named Pipe with streaming + mid-generation cancel.</td></tr>
-          <tr><td><strong>ADR-002</strong></td><td>&lt;2 MB ONNX helpers were 4.3× slower on DirectML GPU than CPU</td><td>Measured PCIe dispatch crossover: pin tiny classifiers &amp; INT8 encoders to CPU EP; reserve DirectML GPU strictly for SLMs.</td></tr>
+          <tr><td><strong>ADR-002</strong></td><td>&lt;2 MB ONNX helpers were 3–4× slower on DirectML GPU than CPU</td><td>Measured PCIe dispatch crossover: pin tiny classifiers &amp; INT8 encoders to CPU EP; reserve DirectML GPU strictly for SLMs.</td></tr>
           <tr><td><strong>ADR-003</strong></td><td>Regex-only PII checks miss unstructured names/addresses &amp; Japanese IDs</td><td>Layered PrivacyGuard (Luhn CC, JP MyNumber check-digit, prompt injection) + local mBERT Multilingual NER before any cloud escalation.</td></tr>
-          <tr><td><strong>ADR-004</strong></td><td>Preventing silent model tampering &amp; broken OTA updates</td><td>ECDSA P-256 manifest signature + SHA-256 verification + atomic <code>.bak</code> staging &amp; rollback across all 17 models.</td></tr>
-          <tr><td><strong>ADR-005</strong></td><td><code>Phi-3.5-mini</code> ONNX <code>If</code> nodes broke DirectML Graph Capture (3.3 tok/s)</td><td>Audited ONNX graph nodes; deployed zero-control-flow Dual-SLM (<code>Qwen2.5-1.5B</code> 106 tok/s + <code>Phi-4-mini</code> 57 tok/s) with sticky-tier hysteresis.</td></tr>
+          <tr><td><strong>ADR-004</strong></td><td>Preventing silent model tampering &amp; broken OTA updates</td><td>ECDSA P-256 manifest signature + SHA-256 verification + atomic <code>.bak</code> staging &amp; rollback across all 18 models.</td></tr>
+          <tr><td><strong>ADR-005</strong></td><td><code>Phi-3.5-mini</code> ONNX <code>If</code> nodes broke DirectML Graph Capture (3.3 tok/s)</td><td>Audited ONNX graph nodes; chose models without control flow (<code>Qwen2.5-1.5B</code> 92 tok/s, <code>Qwen3-4B</code> 48 tok/s, <code>Phi-4-mini</code> 55 tok/s) and kept a loaded Smart model in use to avoid swaps.</td></tr>
           <tr><td><strong>ADR-006</strong></td><td>Flat JSON RAG scales poorly &amp; idle SLMs hoard 3.4 GB GPU VRAM</td><td>Integrated Epzero C++20 (AVX2 HNSW + BM25 + CRC32C WAL) + <code>SHQueryUserNotificationState</code> fullscreen/idle VRAM reclamation + WPA <code>.wprp</code>.</td></tr>
         </tbody>
       </table>
@@ -275,7 +277,7 @@
   </div>
 
   <footer>
-    Kairo v4.0 · Measured locally on Windows 11 (Intel Core i5-13420H · NVIDIA RTX 4050 6GB · 32 GB RAM) · MIT License
+    Kairo v4.1 · Measured on 23 December 2026 on Windows 11 (Intel Core i5-13420H · NVIDIA RTX 4050 6GB · 32 GB RAM) · MIT License
   </footer>
 </div>
 
@@ -298,61 +300,46 @@ function updateSim() {
   document.getElementById('tempVal').textContent = temp + ' °C';
   document.getElementById('batVal').textContent = bat === 100 ? '100% (AC)' : bat + '% (Battery)';
 
+  // Mirrors HybridRouter.cs with cloud escalation off and no model loaded yet.
   const reasons = [];
+  const onAc = bat === 100;
+  const fast = 'qwen2.5-1.5b-int4-dml (Fast · 1.34 GB)';
   let ep = 'DmlExecutionProvider';
-  let model = 'qwen2.5-1.5b-int4-dml (Fast · 1.34 GB)';
-  let privacy = 'Public / Local-First';
-  let watchdog = 'GPU residency healthy';
+  let model = fast;
+  let privacy = task === 'pii' ? 'Sensitive: may not be sent to the cloud' : 'Cloud escalation is off by default';
 
-  if (task === 'pii') {
-    privacy = 'SensitivePii — CLOUD HARD-BLOCKED (MyNumber / Key detected)';
-    reasons.push('PrivacyGuard hard-blocked cloud escalation; forced local execution.');
-  }
   if (task === 'ja' || task === 'code') {
-    model = 'phi-4-mini-int4-dml (Smart · 3.41 GB)';
-    reasons.push(task === 'ja'
-      ? 'Data-driven routing: EN↔JA business keigo promoted to Smart tier (+20% eval score).'
-      : 'Data-driven routing: complex code reasoning promoted to Smart tier.');
+    if (temp >= 82) reasons.push('GPU at ' + temp + ' °C (82 °C or more): capped to the Fast model.');
+    else if (onAc && vram >= 3300) {
+      model = 'qwen3-4b-int4-dml (Smart · 3.05 GB)';
+      reasons.push('This preset uses the Smart model on AC power with 3300 MB of free VRAM.');
+    } else if (vram < 3300) reasons.push('Only ' + vram + ' MB of VRAM free (3300 MB needed): using the Fast model.');
+    else reasons.push('On battery: using the Fast model.');
   } else {
-    reasons.push('Fast tier selected for low-latency interactive response (~100 tok/s).');
+    reasons.push('Short everyday task: using the Fast model.');
   }
 
-  if (temp >= 88) {
-    ep = 'CPUExecutionProvider';
-    model = 'qwen2.5-1.5b-int4-dml (CPU Fallback)';
-    reasons.push('NVML Thermal Guard: GPU ' + temp + '°C >= 88°C -> offloaded to CPU EP.');
-  } else if (temp >= 82 && model.includes('phi-4')) {
-    model = 'qwen2.5-1.5b-int4-dml (Fast · Thermal Cap)';
-    reasons.push('NVML Thermal Guard: GPU ' + temp + '°C >= 82°C -> capped to Fast 1.5B tier.');
+  if (!onAc && bat <= 20) {
+    ep = 'CPUExecutionProvider'; model = fast;
+    reasons.push('Battery at ' + bat + '%: running on the CPU to save power.');
+  } else if (temp >= 88) {
+    ep = 'CPUExecutionProvider'; model = fast;
+    reasons.push('GPU at ' + temp + ' °C (88 °C or more): running on the CPU.');
+  } else if (vram < 1600) {
+    ep = 'CPUExecutionProvider'; model = fast;
+    reasons.push('Only ' + vram + ' MB of VRAM free (1600 MB needed): running on the CPU.');
   }
 
-  if (bat <= 20) {
-    ep = 'CPUExecutionProvider';
-    model = 'qwen2.5-1.5b-int4-dml (Battery Saver)';
-    reasons.push('Battery Saver (' + bat + '%): avoided discrete GPU wake to preserve battery.');
-  } else if (ep === 'DmlExecutionProvider') {
-    if (vram < 1800) {
-      ep = 'CPUExecutionProvider';
-      model = 'qwen2.5-1.5b-int4-dml (CPU Fallback)';
-      reasons.push('DXGI Live VRAM (' + vram + ' MB < 1800 MB): insufficient GPU memory -> CPU EP.');
-    } else if (vram < 3900 && model.includes('phi-4')) {
-      model = 'qwen2.5-1.5b-int4-dml (Fast · VRAM Cap)';
-      reasons.push('DXGI Live VRAM (' + vram + ' MB < 3900 MB): Phi-4-mini (3.41 GB) capped to Qwen2.5-1.5B.');
-    }
-  }
-
-  if (game) {
-    watchdog = 'ACTIVE RECLAIM: SHQueryUserNotificationState=D3D_FULL_SCREEN -> GPU SLM unloaded after 10s idle (ETW Event ID 9)';
-  } else if (vram < 900) {
-    watchdog = 'ACTIVE RECLAIM: External GPU VRAM contention (<900 MB free) -> unloading idle GPU weights';
-  }
+  let watchdog = 'Unloads the model from the GPU after 5 idle minutes';
+  if (game) watchdog = 'Fullscreen app: unloads the model from the GPU after 10 idle seconds';
+  else if (vram < 900) watchdog = 'Under 900 MB of VRAM free: unloads the model after 15 idle seconds';
 
   document.getElementById('simReceipt').textContent =
     'Execution Provider : ' + ep + '\n' +
     'Selected Model     : ' + model + '\n' +
     'Privacy Verdict    : ' + privacy + '\n' +
     'VRAM Watchdog      : ' + watchdog + '\n' +
-    'Fallback Chain     : QNN -> OpenVINO -> DirectML -> CPU\n\n' +
+    'Fallback Chain     : DirectML -> CPU (NPUs are not supported yet)\n\n' +
     'Decision Trace:\n- ' + reasons.join('\n- ');
 }
 updateSim();

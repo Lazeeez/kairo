@@ -14,3 +14,5 @@ A desktop utility coexists with IDEs, browsers, Docker, and video conferencing a
 ## Trade-offs
 - **Pros:** Keeps steady-state disk & memory footprint practical for everyday laptops; dramatically reduces cold-load I/O and CPU bandwidth bottlenecks.
 - **Cons:** Quantization introduces minor numerical drift (~0.6% cosine distance on ResNet-18 logits), verified continuously via automated `pytest` regression gates.
+
+> **Note:** This record names the Phi-3 model used at the time. Kairo now ships Qwen2.5-1.5B, Qwen3-4B and Phi-4-mini. The decision itself still stands.

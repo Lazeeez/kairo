@@ -6,15 +6,14 @@ registers `qwen3-4b-int4-dml` in `models/manifest.json` (catalog v4.1.0), and re
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import time
 import urllib.request
 from pathlib import Path
 
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from manifest_signing import sign_manifest
+
 
 REPO = "imsufan/Qwen3-4B-DML-ONNX"
 FILES = [
@@ -101,19 +100,6 @@ def download_resumable(url: str, dest: Path, max_retries: int = 12) -> None:
             time.sleep(min(10, attempt * 2))
 
     raise RuntimeError(f"Failed to download {url} after {max_retries} attempts.")
-
-
-def sign_manifest(models_dir: Path) -> None:
-    manifest_path = models_dir / "manifest.json"
-    priv_path = models_dir / "signing_private.pem"
-    sig_path = models_dir / "manifest.sig"
-    if not priv_path.exists():
-        raise FileNotFoundError(f"Signing key missing: {priv_path}")
-    private_key = serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
-    assert isinstance(private_key, ec.EllipticCurvePrivateKey)
-    sig = private_key.sign(manifest_path.read_bytes(), ec.ECDSA(hashes.SHA256()))
-    sig_path.write_text(base64.b64encode(sig).decode("ascii"), encoding="ascii")
-    print(f"Re-signed {manifest_path.name} -> {sig_path.name} (ECDSA P-256 Base64, {len(sig)} DER bytes)")
 
 
 def main() -> None:

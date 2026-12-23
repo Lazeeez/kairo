@@ -24,8 +24,7 @@ public sealed class SlashCommandRegistry
 
     public SlashCommandRegistry(string? rootDir = null)
     {
-        string dir = rootDir ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kairo");
+        string dir = rootDir ?? KairoPaths.DataDirectory;
         Directory.CreateDirectory(dir);
         _commandsPath = Path.Combine(dir, "commands.json");
         _commands = LoadOrSeedDefaults();
@@ -105,7 +104,7 @@ public sealed class SlashCommandRegistry
 
         var defaults = new List<SlashCommand>
         {
-            new("/jp", "Translate → Business Japanese", "Natural polite Japanese (keigo) using Phi-4-mini",
+            new("/jp", "Translate → Business Japanese", "Natural polite Japanese (keigo) using the Smart model",
                 "Translate the user's text into natural, polite business Japanese (keigo). Output ONLY the Japanese translation with no romaji or English commentary.", "Smart"),
             new("/en", "Translate → Natural English", "Clear, concise English translation",
                 "Translate the user's text into clear, natural, idiomatic English. Output ONLY the English translation.", "Fast"),

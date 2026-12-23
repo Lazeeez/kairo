@@ -13,5 +13,6 @@
     <ProjectReference Include="..\..\src\Kairo.Core\Kairo.Core.csproj" />
     <ProjectReference Include="..\..\src\Kairo.Platform\Kairo.Platform.csproj" />
     <ProjectReference Include="..\..\src\Kairo.Inference\Kairo.Inference.csproj" />
+    <ProjectReference Include="..\..\src\Kairo.Daemon\Kairo.Daemon.csproj" />
   </ItemGroup>
 </Project>

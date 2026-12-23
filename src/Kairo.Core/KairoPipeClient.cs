@@ -10,6 +10,10 @@ namespace Kairo.Core;
 /// </summary>
 public sealed class KairoPipeClient
 {
+    // CurrentUserOnly makes Connect fail unless this Windows user owns the pipe, so prompts are never
+    // sent to a pipe that another account created under Kairo's name.
+    private const PipeOptions ClientOptions = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
+
     public string PipeName { get; }
 
     public KairoPipeClient(string pipeName = "Kairo.AI.v1")
@@ -35,7 +39,7 @@ public sealed class KairoPipeClient
         int connectTimeoutMs = 600,
         CancellationToken ct = default)
     {
-        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, ClientOptions);
         await pipe.ConnectAsync(connectTimeoutMs, ct);
 
         using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
@@ -92,7 +96,7 @@ public sealed class KairoPipeClient
 
     public async Task<IpcReply?> SendSingleAsync(IpcEnvelope envelope, int connectTimeoutMs = 600, CancellationToken ct = default)
     {
-        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, ClientOptions);
         await pipe.ConnectAsync(connectTimeoutMs, ct);
 
         using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };

@@ -18,9 +18,7 @@ public sealed class TelemetryAndDiagnostics
 
     public TelemetryAndDiagnostics(string? logDirectory = null)
     {
-        LogDirectory = logDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Kairo", "logs");
+        LogDirectory = logDirectory ?? Path.Combine(KairoPaths.DataDirectory, "logs");
         Directory.CreateDirectory(LogDirectory);
         LogFilePath = Path.Combine(LogDirectory, $"kairo-{DateTime.UtcNow:yyyyMMdd}.jsonl");
     }

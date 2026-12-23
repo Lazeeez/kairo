@@ -16,3 +16,5 @@ Implement a deterministic, two-stage policy boundary (`PrivacyGuard` + `HybridRo
 ## Trade-offs
 - **Pros:** Zero accidental data leakage, transparent explainability for debugging, graceful offline and battery-constrained behavior.
 - **Cons:** Regex + compact neural classifier can occasionally produce conservative false positives (forcing local execution when cloud was safe), which is acceptable because local Phi-3.5-mini remains high-quality.
+
+> **Note:** This record names the Phi-3 model used at the time. Kairo now ships Qwen2.5-1.5B, Qwen3-4B and Phi-4-mini. The decision itself still stands.

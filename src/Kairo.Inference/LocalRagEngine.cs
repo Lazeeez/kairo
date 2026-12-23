@@ -150,20 +150,28 @@ public sealed class LocalRagEngine : IDisposable
     public LocalRagEngine(OnnxEmbeddingEngine embedder, string? storageDir = null, bool preferEpzero = true)
     {
         _embedder = embedder;
-        string dir = storageDir ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kairo");
+        string dir = storageDir ?? KairoPaths.DataDirectory;
         Directory.CreateDirectory(dir);
 
         IVectorStore? selected = null;
+        string? fallbackReason = null;
         if (preferEpzero)
         {
-            var epz = new EpzeroVectorStore(Path.Combine(dir, "epzero_store"));
+            string epzeroDir = Path.Combine(dir, "epzero_store");
+            var epz = new EpzeroVectorStore(epzeroDir);
             if (epz.IsEpzeroActive)
+            {
                 selected = epz;
+            }
             else
+            {
+                fallbackReason = $"Epzero could not start ({epz.StartError}); using the built-in store.";
+                if (File.Exists(Path.Combine(epzeroDir, "_kairo_sources.json")))
+                    fallbackReason += " Documents indexed with Epzero are intact but not searchable until it starts.";
                 epz.Dispose();
+            }
         }
-        _store = selected ?? new InMemorySimdVectorStore(dir);
+        _store = selected ?? new InMemorySimdVectorStore(dir, fallbackReason);
     }
 
     public VectorStoreHealth GetStoreHealth() => _store.GetHealth();
@@ -200,20 +208,21 @@ public sealed class LocalRagEngine : IDisposable
             }
         }
 
-        var existingHashes = _store.ListSources()
-            .ToDictionary(s => s.SourceFile, s => s.Sha256, StringComparer.OrdinalIgnoreCase);
-
         int filesAdded = 0, filesSkipped = 0, chunksAdded = 0;
         foreach (string file in files.Take(maxFiles))
         {
             string? content = ExtractFileText(file);
             if (string.IsNullOrWhiteSpace(content)) continue;
 
-            string fileName = Path.GetFileName(file);
+            string fullPath = Path.GetFullPath(file);
             string hash = ComputeSha256(content);
-            if (existingHashes.TryGetValue(fileName, out string? oldHash) &&
-                !string.IsNullOrEmpty(oldHash) &&
-                oldHash.Equals(hash, StringComparison.OrdinalIgnoreCase))
+            // Read the list again for every file: earlier files in this batch, and other Kairo
+            // processes, may have claimed names in the meantime.
+            var sources = _store.ListSources();
+            string key = ResolveSourceKey(sources, fullPath, "doc", hash);
+            var current = sources.FirstOrDefault(s => s.SourceFile.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (current != null && SamePath(current.SourcePath, fullPath) &&
+                current.Sha256.Equals(hash, StringComparison.OrdinalIgnoreCase))
             {
                 filesSkipped++;
                 continue;
@@ -222,7 +231,7 @@ public sealed class LocalRagEngine : IDisposable
             var payloads = BuildChunkPayloads(content);
             if (payloads.Count == 0) continue;
 
-            var (added, _) = _store.UpsertSource(fileName, file, "doc", hash, payloads);
+            var (added, _) = _store.UpsertSource(key, fullPath, "doc", hash, payloads);
             if (added > 0)
             {
                 filesAdded++;
@@ -233,6 +242,48 @@ public sealed class LocalRagEngine : IDisposable
         sw.Stop();
         return (filesAdded, filesSkipped, chunksAdded, Math.Round(sw.Elapsed.TotalMilliseconds, 1));
     }
+
+    /// <summary>
+    /// Picks the name a document is stored and cited under. A file keeps its bare name while that is
+    /// unique; a second <c>README.md</c> from another folder becomes <c>docs/README.md</c>, and so on,
+    /// so neither replaces the other.
+    /// </summary>
+    public static string ResolveSourceKey(
+        IReadOnlyList<RagSourceInfo> existing, string path, string sourceType, string sha256)
+    {
+        var known = existing.FirstOrDefault(s => s.SourceType == sourceType && SamePath(s.SourcePath, path));
+        if (known != null) return known.SourceFile;
+
+        string name = Path.GetFileName(path);
+        var holder = Find(name);
+        if (holder == null) return name;
+        if (holder.SourceType == "doc" && sourceType == "doc")
+        {
+            // Entries written by older versions may hold a relative path, which cannot be compared.
+            if (!Path.IsPathFullyQualified(holder.SourcePath)) return holder.SourceFile;
+            // The same content at a new place, with nothing left at the old one: the file was moved.
+            if (holder.Sha256.Equals(sha256, StringComparison.OrdinalIgnoreCase) && !File.Exists(holder.SourcePath))
+                return holder.SourceFile;
+        }
+
+        string[] parts = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        for (int take = 2; take <= parts.Length; take++)
+        {
+            string candidate = string.Join('/', parts[^take..]);
+            if (Find(candidate) == null) return candidate;
+        }
+        for (int n = 2; ; n++)
+        {
+            string candidate = $"{name} ({n})";
+            if (Find(candidate) == null) return candidate;
+        }
+
+        RagSourceInfo? Find(string key) =>
+            existing.FirstOrDefault(s => s.SourceFile.Equals(key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool SamePath(string a, string b) =>
+        a.Replace('/', '\\').Equals(b.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Indexes a Meeting Copilot transcript directly into the Epzero vector store under source_type="meeting"
@@ -251,7 +302,8 @@ public sealed class LocalRagEngine : IDisposable
         var payloads = BuildChunkPayloads(transcriptText);
         if (payloads.Count == 0) return (0, 0);
 
-        var (added, _) = _store.UpsertSource(safeName, safeName, "meeting", hash, payloads);
+        string key = ResolveSourceKey(_store.ListSources(), safeName, "meeting", hash);
+        var (added, _) = _store.UpsertSource(key, safeName, "meeting", hash, payloads);
         sw.Stop();
         return (added, Math.Round(sw.Elapsed.TotalMilliseconds, 1));
     }
@@ -287,7 +339,10 @@ public sealed class LocalRagEngine : IDisposable
                         if (added > 0)
                             OnAutoReindexed?.Invoke($"Auto-reindexed {Path.GetFileName(e.FullPath)} ({chunks} chunks)");
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        OnAutoReindexed?.Invoke($"Could not reindex {Path.GetFileName(e.FullPath)}: {ex.Message}");
+                    }
                 });
             };
             watcher.Changed += handler;
@@ -309,7 +364,8 @@ public sealed class LocalRagEngine : IDisposable
 
         var (rawHits, _, _) = _store.Search(qEmb, question, topK: Math.Max(topK * 2, 6), mode: mode, sourceTypeFilter: sourceTypeFilter);
         // Multilingual E5-Small embeddings are anisotropic (unrelated pairs ~0.74-0.80, matches >=0.815).
-        // Gate strictly so unrelated general questions never inject spurious local documents.
+        // The gate removes most unrelated chunks, not all: with only a few documents indexed, unrelated
+        // questions have been seen to score 0.81-0.83.
         var filtered = rawHits
             .Where(h => h.Similarity >= minSimilarity || (h.RrfScore >= 0.032 && h.Similarity >= 0.805))
             .Take(topK)

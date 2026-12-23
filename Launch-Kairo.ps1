@@ -14,6 +14,15 @@ if (-not (Test-Path $appExe)) {
     & $dotnet build (Join-Path $root "Kairo.sln") -c Release
 }
 
+# The models are too large for git, so a fresh copy has only the list of them.
+$models = Join-Path $root "models"
+$missing = @((Get-Content (Join-Path $models "manifest.json") -Raw | ConvertFrom-Json).models |
+    Where-Object { -not (Test-Path (Join-Path $models $_.file)) })
+if ($missing.Count -gt 0) {
+    Write-Host "$($missing.Count) model files are missing, so Kairo cannot answer yet. Run .\Setup-Kairo.ps1 first." -ForegroundColor Yellow
+    exit 1
+}
+
 $runningDaemon = Get-Process -Name "Kairo.Daemon" -ErrorAction SilentlyContinue
 if (-not $runningDaemon -and (Test-Path $daemonExe)) {
     Write-Host "Starting Kairo.Daemon (warm ONNX DirectML background service)..."

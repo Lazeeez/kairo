@@ -30,35 +30,46 @@ public sealed class KairoPipeServer : BackgroundService
         _logger = logger;
     }
 
-    private static NamedPipeServerStream CreateSecuredPipeServer()
+    /// <summary>
+    /// Creates a pipe that only the current user can open and that the user owns. Clients check the
+    /// owner, so they refuse a pipe created by someone else. There is no unsecured fallback: if the
+    /// ACL cannot be applied, the daemon stops.
+    /// </summary>
+    /// <param name="pipeName">Name after <c>\\\\.\\pipe\\</c>.</param>
+    /// <param name="firstInstance">Fail if another process already serves this name.</param>
+    public static NamedPipeServerStream CreateSecuredPipeServer(string pipeName, bool firstInstance)
     {
-        try
-        {
-            var ps = new PipeSecurity();
-            var currentUser = WindowsIdentity.GetCurrent().User;
-            if (currentUser != null)
-            {
-                ps.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.FullControl, AccessControlType.Allow));
-            }
-            return NamedPipeServerStreamAcl.Create(
-                PipeName,
-                PipeDirection.InOut,
-                NamedPipeServerStream.MaxAllowedServerInstances,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous,
-                inBufferSize: 65536,
-                outBufferSize: 65536,
-                pipeSecurity: ps);
-        }
-        catch
-        {
-            return new NamedPipeServerStream(
-                PipeName,
-                PipeDirection.InOut,
-                NamedPipeServerStream.MaxAllowedServerInstances,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous);
-        }
+        var user = WindowsIdentity.GetCurrent().User
+                   ?? throw new InvalidOperationException("The current Windows user has no SID.");
+        var security = new PipeSecurity();
+        security.SetOwner(user);
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+
+        return NamedPipeServerStreamAcl.Create(
+            pipeName,
+            PipeDirection.InOut,
+            NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | (firstInstance ? PipeOptions.FirstPipeInstance : PipeOptions.None),
+            inBufferSize: 65536,
+            outBufferSize: 65536,
+            pipeSecurity: security);
+    }
+
+    /// <summary>Resolves a client-supplied bundle name to a new .zip inside the diagnostics folder.</summary>
+    public static string ResolveDiagnosticsPath(string logDirectory, string? requested)
+    {
+        string root = Path.GetFullPath(logDirectory);
+        if (string.IsNullOrWhiteSpace(requested))
+            return Path.Combine(root, $"kairo-diagnostics-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip");
+
+        string full = Path.GetFullPath(requested.Trim().Trim('"'), root);
+        if (!string.Equals(Path.GetDirectoryName(full), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetExtension(full), ".zip", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetFileName(full).Contains(':'))
+            throw new ArgumentException($"Diagnostics can only be written as a .zip file in {root}.");
+        return full;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -68,9 +79,20 @@ public sealed class KairoPipeServer : BackgroundService
 
         _ = Task.Run(() => RunMemoryWatchdogAsync(stoppingToken), stoppingToken);
 
+        bool first = true;
         while (!stoppingToken.IsCancellationRequested)
         {
-            var server = CreateSecuredPipeServer();
+            NamedPipeServerStream server;
+            try
+            {
+                server = CreateSecuredPipeServer(PipeName, first);
+            }
+            catch (Exception ex) when (first && ex is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException(
+                    $"\\\\.\\pipe\\{PipeName} is already in use, most likely by another Kairo.Daemon. This one is stopping.", ex);
+            }
+            first = false;
             try
             {
                 await server.WaitForConnectionAsync(stoppingToken);
@@ -179,9 +201,7 @@ public sealed class KairoPipeServer : BackgroundService
                     }
                     case "export_diagnostics":
                     {
-                        string outPath = string.IsNullOrWhiteSpace(env.PayloadJson)
-                            ? Path.Combine(_pipeline.Telemetry.LogDirectory, $"kairo-diagnostics-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip")
-                            : env.PayloadJson.Trim('"');
+                        string outPath = ResolveDiagnosticsPath(_pipeline.Telemetry.LogDirectory, env.PayloadJson);
                         var hw = _pipeline.Hardware.Sample();
                         var checks = _pipeline.Catalog.VerifyAll(false);
                         string zip = _pipeline.Telemetry.ExportDiagnosticBundle(outPath, hw, checks, BuildStatus());

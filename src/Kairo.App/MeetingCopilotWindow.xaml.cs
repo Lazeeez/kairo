@@ -140,8 +140,17 @@ public partial class MeetingCopilotWindow : Window
         }
         string title = $"meeting-{DateTime.Now:yyyyMMdd-HHmm}.md";
         FooterTelemetry.Text = $"Indexing '{title}' into {_pipeline.Rag.BackendName}...";
-        var (chunks, ms) = await Task.Run(() => _pipeline.Rag.IngestMeetingTranscript(title, transcript));
-        FooterTelemetry.Text = $"Saved '{title}' ({chunks} chunks) into {_pipeline.Rag.BackendName} in {ms:F0} ms — now searchable in Kairo RAG!";
+        try
+        {
+            var (chunks, ms) = await Task.Run(() => _pipeline.Rag.IngestMeetingTranscript(title, transcript));
+            FooterTelemetry.Text = chunks > 0
+                ? $"Saved '{title}' ({chunks} chunks) into {_pipeline.Rag.BackendName} in {ms:F0} ms — now searchable in Kairo RAG!"
+                : "Nothing was indexed: the transcript is too short or the embedding model is not installed.";
+        }
+        catch (Exception ex) when (ex is VectorStoreException or ModelTrustException)
+        {
+            FooterTelemetry.Text = $"Not saved: {ex.Message}";
+        }
     }
 
     private void ExportTranscript_Click(object sender, RoutedEventArgs e)

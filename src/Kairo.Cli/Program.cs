@@ -6,6 +6,14 @@ using Kairo.Platform;
 var jsonOpts = new JsonSerializerOptions { WriteIndented = true };
 string cmd = args.Length > 0 ? args[0].ToLowerInvariant() : "help";
 
+// Refusals the user can act on (untrusted models, a locked knowledge base) are messages, not crashes.
+AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+{
+    if (e.ExceptionObject is not (ModelTrustException or VectorStoreException or FileNotFoundException)) return;
+    Console.Error.WriteLine($"Error: {((Exception)e.ExceptionObject).Message}");
+    Environment.Exit(1);
+};
+
 switch (cmd)
 {
     case "probe":
@@ -28,6 +36,26 @@ switch (cmd)
             ? $"OK: ECDSA P-256 signature valid & all {results.Count} models passed SHA-256 verification."
             : $"FAIL: sigOk={sigOk} ({sigDetail}), hashesOk={results.All(r => r.Exists && r.HashValid)}.");
         return allOk ? 0 : 1;
+    }
+
+    case "trust-key":
+    {
+        if (args.Length != 2)
+        {
+            Console.Error.WriteLine("Usage: kairo trust-key <public_key.pem>");
+            return 1;
+        }
+        try
+        {
+            string stored = ModelTrust.TrustKey(args[1]);
+            Console.WriteLine($"Model manifests signed with this key are now trusted on this PC.\nStored: {stored}\nDelete that file to stop trusting it.");
+            return 0;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
     }
 
     case "ask":
@@ -55,8 +83,47 @@ switch (cmd)
         else
         {
             Console.WriteLine("\n");
+            if (resp.RagNote != null) Console.WriteLine($"Note: {resp.RagNote}");
+            if (resp.ModelWarning != null) Console.WriteLine($"Warning: {resp.ModelWarning}");
             Console.WriteLine($"--- Telemetry: {resp.Metrics.ActualProvider} | {resp.Metrics.ModelId} | TTFT={resp.Metrics.TimeToFirstTokenMs:F1}ms | {resp.Metrics.TokensPerSecond:F1} tok/s | Total={resp.Metrics.TotalLatencyMs:F1}ms | Privacy={resp.Privacy.Tier} ---");
         }
+        return 0;
+    }
+
+    case "eval-intents":
+    {
+        // Checks the intent router on hand-written prompts that are not among its examples.
+        string file = args.Length > 1 ? args[1] : Path.Combine("eval", "intent_prompts.json");
+        using var sets = JsonDocument.Parse(File.ReadAllText(file));
+        using var pipeline = new KairoPipeline();
+        var report = new Dictionary<string, object>();
+        foreach (var set in sets.RootElement.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.Object))
+        {
+            int total = 0, right = 0, smallRight = 0;
+            var misses = new List<string>();
+            var latencies = new List<double>();
+            var methods = new SortedDictionary<string, int>();
+            foreach (var intent in set.Value.EnumerateObject())
+            foreach (var item in intent.Value.EnumerateArray())
+            {
+                string prompt = item.GetString()!;
+                var small = pipeline.Helpers.ClassifyIntentAndSensitivity(prompt);
+                var result = pipeline.Intents.Classify(prompt, null) ?? new IntentResult(small.Intent, small.Confidence, "small-model", small.LatencyMs);
+                total++;
+                if (small.Intent == intent.Name) smallRight++;
+                if (result.Intent == intent.Name) right++;
+                else misses.Add($"{prompt} | expected {intent.Name}, got {result.Intent} ({result.Method}, {result.Confidence:P0})");
+                methods[result.Method] = methods.GetValueOrDefault(result.Method) + 1;
+                latencies.Add(result.LatencyMs);
+            }
+            latencies.Sort();
+            report[set.Name] = new
+            {
+                prompts = total, accuracy = Math.Round((double)right / total, 3), smallModelAccuracy = Math.Round((double)smallRight / total, 3),
+                medianMs = Math.Round(latencies[total / 2], 2), firstCallMs = Math.Round(latencies[^1], 1), methods, misses
+            };
+        }
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(jsonOpts) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
         return 0;
     }
 
@@ -278,6 +345,11 @@ switch (cmd)
     {
         if (args.Length < 2) { Console.Error.WriteLine("Usage: kairo rag-ingest <file_or_folder_path>"); return 1; }
         using var pipeline = new KairoPipeline();
+        if (!pipeline.Rag.EmbedderAvailable)
+        {
+            Console.Error.WriteLine("Nothing was indexed: the embedding model (multilingual-e5-small-uint8) is not installed.");
+            return 1;
+        }
         var (files, skipped, chunks, ms) = pipeline.Rag.IngestPathsDetailed(args.Skip(1));
         Console.WriteLine($"[{pipeline.Rag.BackendName}] Indexed {files} file(s) ({skipped} unchanged skipped), {chunks} chunks in {ms:F1} ms (total={pipeline.Rag.IndexedChunkCount}).");
         return 0;
@@ -300,7 +372,8 @@ switch (cmd)
         var resp = await pipeline.ExecuteAsync(req, onToken: t => Console.Write(t));
         Console.WriteLine("\n");
         Console.WriteLine($"--- Store: {pipeline.Rag.BackendName} | Citations: {string.Join(" | ", resp.RagCitations ?? [])} | {resp.Metrics.TokensPerSecond:F1} tok/s ---");
-        return 0;
+        if (resp.RagNote != null) Console.Error.WriteLine(resp.RagNote);
+        return resp.RagNote == null ? 0 : 1;
     }
 
     case "diagnose":
@@ -320,7 +393,8 @@ switch (cmd)
 
             Usage:
               kairo probe                  Inspect Windows hardware, DXGI VRAM, NVML thermals, Fullscreen/Game state & OCR
-              kairo verify [--full]        Verify ECDSA P-256 signature & SHA-256 integrity of all 18 signed models
+              kairo verify [--full]        Verify ECDSA P-256 signature & SHA-256 integrity of every model in the catalog
+              kairo trust-key <key.pem>    Trust models you built and signed yourself on this PC
               kairo ask [--fast|--smart|--phi4] <prompt>
                                            Run streaming local Qwen2.5-1.5B / Qwen3-4B / Phi-4-mini inference (add /think for Qwen3 CoT)
               kairo bench [--out path.json] [--no-llm]

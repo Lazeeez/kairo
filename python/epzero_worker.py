@@ -7,13 +7,20 @@ wrapping `epzero.Collection.open(..., text=True)` for:
   - Native BM25 full-text search & Reciprocal Rank Fusion (mode="hybrid")
   - Crash-safe CRC32C Write-Ahead Log (WAL) durable storage
   - Structured metadata filtering (`where`), facets, and HNSW graph health diagnostics
+
+Several Kairo processes share one store (the daemon answers questions while the app or CLI
+indexes files), but Epzero allows a single writer. Workers therefore take turns: whoever needs
+the store creates a request file, and the current holder closes the collection as soon as it is
+between requests. The store is never opened without its lock, because two unlocked writers
+silently overwrite each other's log.
 """
 from __future__ import annotations
 
 import json
 import os
-import shutil
+import queue
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -21,58 +28,158 @@ from typing import Any
 import numpy as np
 import epzero
 
+LOCK_TIMEOUT_S = float(os.environ.get("KAIRO_STORE_LOCK_TIMEOUT_S", "15"))
+HANDOFF_POLL_S = 0.05
+STALE_REQUEST_S = 60.0
+
+# Search beam width. Epzero's default (64) found only 24% of the true top 10 on 25,000 random
+# 384-d vectors; 2048 found 99% in about 3 ms, which is nothing next to the LLM's first token.
+SEARCH_EF = 2048
+
+
+class StoreLockedError(RuntimeError):
+    """Another process holds the store and did not release it in time."""
+
+
+def _is_lock_error(exc: BaseException) -> bool:
+    return isinstance(exc, RuntimeError) and "already open in another writer" in str(exc)
+
 
 class EpzeroBridge:
-    def __init__(self, store_dir: str, dim: int = 384) -> None:
+    def __init__(self, store_dir: str, dim: int = 384, lock_timeout_s: float = LOCK_TIMEOUT_S) -> None:
         self.store_dir = Path(store_dir)
         self.dim = dim
+        self.lock_timeout_s = lock_timeout_s
         self.col: epzero.Collection | None = None
         # Track doc_ids per source_file in a lightweight sidecar index for O(1) delete & SHA-256 skip
         self.manifest_path = self.store_dir / "_kairo_sources.json"
         self.sources: dict[str, dict[str, Any]] = {}
-        self._open()
-
-    def _open(self) -> None:
+        self._dirty = False  # changes since the last checkpoint
+        self._request_path = self.store_dir / f"_kairo_want.{os.getpid()}.{id(self):x}"
         self.store_dir.mkdir(parents=True, exist_ok=True)
-        col_dir = str(self.store_dir / "collection")
+
+    def _ensure_open(self) -> epzero.Collection:
+        """Open the collection under its exclusive lock, asking any other holder to let go."""
+        if self.col is not None:
+            return self.col
+        deadline = time.monotonic() + self.lock_timeout_s
         try:
-            self.col = epzero.Collection.open(
-                col_dir,
-                dim=self.dim,
-                metric="cosine",
-                text=True,
-                sync="always",
-                max_elements=65536,
-                M=16,
-                ef_construction=200,
-                lock=True,
-            )
-        except Exception:
-            # Allow concurrent read/CLI access cleanly when Kairo.Daemon holds the primary lock
-            self.col = epzero.Collection.open(
-                col_dir,
-                dim=self.dim,
-                metric="cosine",
-                text=True,
-                sync="always",
-                max_elements=65536,
-                M=16,
-                ef_construction=200,
-                lock=False,
-            )
-        if self.manifest_path.exists():
+            while True:
+                self.store_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    self.col = epzero.Collection.open(
+                        str(self.store_dir / "collection"),
+                        dim=self.dim,
+                        metric="cosine",
+                        text=True,
+                        sync="always",
+                        max_elements=65536,
+                        M=16,
+                        ef_construction=200,
+                        lock=True,
+                    )
+                    break
+                except RuntimeError as exc:
+                    # Only a held lock is worth waiting for. Corruption, version and I/O errors
+                    # must reach the caller unchanged.
+                    if not _is_lock_error(exc):
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise StoreLockedError(
+                            "The knowledge base is in use by another Kairo process. "
+                            f"Nothing was changed (waited {self.lock_timeout_s:g} s)."
+                        ) from exc
+                    self._request_path.touch()
+                    time.sleep(HANDOFF_POLL_S)
+        finally:
+            self._request_path.unlink(missing_ok=True)
+        self._load_sources()
+        return self.col
+
+    def _load_sources(self) -> None:
+        sources = self._read_sources_file()
+        if sources is None or (not sources and self.col.count() > 0):
+            sources = self._rebuild_sources()
+        self.sources = sources
+
+    def _rebuild_sources(self) -> dict[str, dict[str, Any]]:
+        """Recover a lost or unreadable sidecar from the metadata stored with every chunk."""
+        sources: dict[str, dict[str, Any]] = {}
+        for doc_id in list(self.col._labels):
+            meta = self.col.get_metadata(doc_id) or {}
+            name = str(meta.get("source_file") or doc_id.rpartition("#")[0])
+            entry = sources.setdefault(name, {
+                "source_file": name,
+                "source_path": str(meta.get("source_path", name)),
+                "source_type": str(meta.get("source_type", "doc")),
+                "sha256": "",  # unknown, so the next ingest re-reads the file
+                "chunk_count": 0,
+                "doc_ids": [],
+                "indexed_utc": "",
+            })
+            entry["doc_ids"].append(doc_id)
+            entry["chunk_count"] += 1
+        return sources
+
+    def _read_sources_file(self) -> dict[str, dict[str, Any]] | None:
+        """The sidecar's contents, or None when it exists but cannot be parsed."""
+        for attempt in range(5):
             try:
-                self.sources = json.loads(self.manifest_path.read_text(encoding="utf-8"))
-            except Exception:
-                self.sources = {}
+                data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else None
+            except FileNotFoundError:
+                return {}
+            except ValueError:
+                return None
+            except PermissionError:  # Windows: another worker is replacing the file right now
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
+        return None
+
+    def _peek_sources(self) -> dict[str, dict[str, Any]]:
+        """Current sources without taking the store away from another process."""
+        if self.col is None:
+            sources = self._read_sources_file()
+            if sources is not None:
+                return sources
+            self._ensure_open()  # unreadable sidecar: rebuild it from the collection
+            self._save_sources()
+        return self.sources
+
+    def release_if_requested(self) -> bool:
+        """Called between requests: hand the store over when another worker is waiting for it."""
+        if self.col is None:
+            return False
+        waiting = False
+        for req in self.store_dir.glob("_kairo_want.*"):
+            try:
+                if time.time() - req.stat().st_mtime > STALE_REQUEST_S:
+                    req.unlink(missing_ok=True)  # left behind by a killed process
+                else:
+                    waiting = True
+            except OSError:
+                pass
+        if waiting:
+            self.close()
+        return waiting
 
     def _save_sources(self) -> None:
         tmp = self.manifest_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.sources, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.manifest_path)
+        for attempt in range(50):
+            try:
+                tmp.replace(self.manifest_path)
+                return
+            except PermissionError:  # Windows: another worker is reading the file right now
+                if attempt == 49:
+                    raise
+                time.sleep(0.02)
 
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:
         op = req.get("op", "")
+        if op == "count":
+            return self.count()
         if op == "health":
             return self.health()
         if op == "upsert":
@@ -92,8 +199,17 @@ class EpzeroBridge:
             return {"ok": True, "shutdown": True}
         return {"ok": False, "error": f"Unknown op: {op}"}
 
+    def count(self) -> dict[str, Any]:
+        """Chunk and source totals from the sidecar: needs no lock, so it never waits."""
+        sources = self._peek_sources()
+        return {
+            "ok": True,
+            "chunk_count": sum(int(v.get("chunk_count", 0)) for v in sources.values()),
+            "source_count": len(sources),
+        }
+
     def health(self) -> dict[str, Any]:
-        assert self.col is not None
+        self._ensure_open()
         live_count = int(self.col.count())
         h: dict[str, Any] = {}
         if live_count > 0:
@@ -116,49 +232,45 @@ class EpzeroBridge:
         }
 
     def upsert(self, req: dict[str, Any]) -> dict[str, Any]:
-        assert self.col is not None
+        self._ensure_open()
         t0 = time.perf_counter()
         source_file: str = req["source_file"]
         source_path: str = req.get("source_path", source_file)
         source_type: str = req.get("source_type", "doc")
         sha256: str = req.get("sha256", "")
         chunks: list[dict[str, Any]] = req.get("chunks", [])
-
-        # Remove previous chunks for this source_file cleanly
-        old = self.sources.get(source_file)
-        if old and old.get("doc_ids"):
-            try:
-                self.col.remove(old["doc_ids"])
-            except Exception:
-                pass
+        old_ids: list[str] = (self.sources.get(source_file) or {}).get("doc_ids") or []
 
         if not chunks:
+            if old_ids:
+                self._dirty = True
+                self.col.remove(old_ids)
+                self.col.flush()
             self.sources.pop(source_file, None)
             self._save_sources()
             return {"ok": True, "added": 0, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2)}
 
-        doc_ids: list[str] = []
-        vectors: list[list[float]] = []
-        texts: list[str] = []
-        metadatas: list[dict[str, Any]] = []
+        doc_ids = [f"{source_file}#{ch['chunk_index']}" for ch in chunks]
+        texts = [ch["text"] for ch in chunks]
+        metadatas = [
+            {
+                "source_file": source_file,
+                "source_path": source_path,
+                "source_type": source_type,
+                "chunk_index": int(ch["chunk_index"]),
+                "text": ch["text"],
+            }
+            for ch in chunks
+        ]
+        arr = np.asarray([ch["embedding"] for ch in chunks], dtype=np.float32)
 
-        for ch in chunks:
-            cid = f"{source_file}#{ch['chunk_index']}"
-            doc_ids.append(cid)
-            vectors.append(ch["embedding"])
-            texts.append(ch["text"])
-            metadatas.append(
-                {
-                    "source_file": source_file,
-                    "source_path": source_path,
-                    "source_type": source_type,
-                    "chunk_index": int(ch["chunk_index"]),
-                    "text": ch["text"],
-                }
-            )
-
-        arr = np.asarray(vectors, dtype=np.float32)
+        # add() validates first and replaces ids that already exist, so the previous version stays
+        # searchable until the new one is stored. Only then drop chunks the new version lacks.
+        self._dirty = True
         self.col.add(doc_ids, arr, texts=texts, metadatas=metadatas)
+        leftover = sorted(set(old_ids) - set(doc_ids))
+        if leftover:
+            self.col.remove(leftover)
         self.col.flush()
 
         self.sources[source_file] = {
@@ -175,9 +287,10 @@ class EpzeroBridge:
         return {"ok": True, "added": len(doc_ids), "elapsed_ms": elapsed_ms}
 
     def search(self, req: dict[str, Any]) -> dict[str, Any]:
-        assert self.col is not None
+        self._ensure_open()
         t0 = time.perf_counter()
-        if int(self.col.count()) == 0:
+        live = int(self.col.count())
+        if live == 0:
             return {"ok": True, "hits": [], "elapsed_ms": 0.0, "mode": req.get("mode", "hybrid")}
 
         mode: str = req.get("mode", "hybrid")
@@ -197,7 +310,8 @@ class EpzeroBridge:
             ["q0"],
             vectors=q_arr if effective_mode in ("dense", "hybrid") else None,
             texts=q_texts if effective_mode in ("keyword", "hybrid") else None,
-            k=max(1, min(top_k, int(self.col.count()))),
+            k=max(1, min(top_k, live)),
+            ef=SEARCH_EF,
             mode=effective_mode,
             where=where,
         )
@@ -231,16 +345,19 @@ class EpzeroBridge:
         return {"ok": True, "hits": hits, "elapsed_ms": elapsed_ms, "mode": effective_mode}
 
     def remove_source(self, source_file: str) -> dict[str, Any]:
-        assert self.col is not None
-        entry = self.sources.pop(source_file, None)
+        self._ensure_open()
+        entry = self.sources.get(source_file)
         removed = 0
         if entry and entry.get("doc_ids"):
+            self._dirty = True
             removed = int(self.col.remove(entry["doc_ids"]))
             self.col.flush()
+        self.sources.pop(source_file, None)
         self._save_sources()
         return {"ok": True, "removed": removed}
 
     def list_sources(self) -> dict[str, Any]:
+        sources = self._peek_sources()
         items = [
             {
                 "source_file": v["source_file"],
@@ -250,36 +367,53 @@ class EpzeroBridge:
                 "chunk_count": int(v.get("chunk_count", 0)),
                 "indexed_utc": v.get("indexed_utc", ""),
             }
-            for v in self.sources.values()
+            for v in sources.values()
         ]
         items.sort(key=lambda x: x["source_file"].lower())
         return {"ok": True, "sources": items}
 
     def maintain(self) -> dict[str, Any]:
-        assert self.col is not None
+        self._ensure_open()
         t0 = time.perf_counter()
         self.col.checkpoint()
+        self._dirty = False
+        resp: dict[str, Any] = {"ok": True}
         try:
             self.col.maintain()
-        except Exception:
-            pass
-        return {"ok": True, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2)}
+        except Exception as exc:  # optional tuning; the checkpoint above already succeeded
+            resp["note"] = f"{type(exc).__name__}: {exc}"
+        resp["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 2)
+        return resp
 
     def clear(self) -> dict[str, Any]:
-        self.close()
-        shutil.rmtree(self.store_dir, ignore_errors=True)
+        """Remove every document while holding the lock, and rewrite the files without their text."""
+        self._ensure_open()
+        ids = list(self.col._labels)
+        if ids:
+            self._dirty = True
+            self.col.remove(ids)
         self.sources = {}
-        self._open()
-        return {"ok": True}
+        self._save_sources()
+        self.col.compact()
+        self._dirty = False
+        return {"ok": True, "removed": len(ids)}
 
     def close(self) -> None:
-        if self.col is not None:
-            try:
-                self.col.flush()
-                self.col.close()
-            except Exception:
-                pass
-            self.col = None
+        col, self.col = self.col, None
+        if col is None:
+            return
+        try:
+            col.flush()
+            if self._dirty:
+                # The log is already durable. A checkpoint only spares the next open a full replay
+                # (seconds at 25,000 chunks), so a failure here is reported but loses nothing.
+                try:
+                    col.checkpoint()
+                    self._dirty = False
+                except Exception as exc:
+                    print(f"checkpoint on close failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        finally:
+            col.close()
 
 
 def main() -> None:
@@ -297,20 +431,47 @@ def main() -> None:
     sys.stdout.write(json.dumps({"ready": True, "version": str(epzero.__version__), "simd": str(epzero.simd_level())}, ensure_ascii=True) + "\n")
     sys.stdout.flush()
 
-    for line in sys.stdin:
+    # stdin is read on its own thread so the worker can also notice hand-off requests while idle.
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read_stdin() -> None:
+        for raw in sys.stdin:
+            lines.put(raw)
+        lines.put(None)
+
+    threading.Thread(target=read_stdin, daemon=True).start()
+
+    while True:
+        try:
+            line = lines.get(timeout=HANDOFF_POLL_S if bridge.col is not None else None)
+        except queue.Empty:
+            try:
+                bridge.release_if_requested()
+            except Exception as exc:
+                print(f"store hand-off failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            continue
+        if line is None:
+            break
         line = line.lstrip("\ufeff").strip()
         if not line:
             continue
         try:
             req = json.loads(line)
             resp = bridge.handle(req)
+        except StoreLockedError as exc:
+            resp = {"ok": False, "code": "store_locked", "error": str(exc)}
         except Exception as exc:
-            resp = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            resp = {"ok": False, "code": "store_error", "error": f"{type(exc).__name__}: {exc}"}
 
         sys.stdout.write(json.dumps(resp, ensure_ascii=True) + "\n")
         sys.stdout.flush()
         if resp.get("shutdown"):
             break
+        # A busy worker must hand over too, not only an idle one.
+        try:
+            bridge.release_if_requested()
+        except Exception as exc:
+            print(f"store hand-off failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
     bridge.close()
 

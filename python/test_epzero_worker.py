@@ -1,0 +1,195 @@
+"""End-to-end tests for the Epzero worker: real processes sharing one real store on disk."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("epzero")
+
+WORKER = Path(__file__).with_name("epzero_worker.py")
+DIM = 16
+
+
+class Worker:
+    def __init__(self, store: Path, dim: int = DIM, **env: str) -> None:
+        self.proc = subprocess.Popen(
+            [sys.executable, str(WORKER), str(store), str(dim)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONUTF8": "1", **env},
+        )
+        assert json.loads(self.proc.stdout.readline())["ready"]
+
+    def call(self, op: str, **fields) -> dict:
+        self.proc.stdin.write(json.dumps({"op": op, **fields}) + "\n")
+        self.proc.stdin.flush()
+        return json.loads(self.proc.stdout.readline())
+
+    def upsert(self, name: str, n: int, seed: int = 0, text: str = "chunk", dim: int = DIM) -> dict:
+        vecs = np.random.default_rng(seed).standard_normal((n, dim))
+        vecs /= np.linalg.norm(vecs, axis=1, keepdims=True)
+        return self.call("upsert", source_file=name, source_path=f"C:/{name}", sha256=str(seed), chunks=[
+            {"chunk_index": i, "text": f"{text} {name} {i}", "embedding": v.tolist()} for i, v in enumerate(vecs)
+        ])
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            self.call("shutdown")
+        self.proc.wait(timeout=20)
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+
+
+@pytest.fixture
+def spawn(tmp_path):
+    workers: list[Worker] = []
+
+    def start(**env: str) -> Worker:
+        workers.append(Worker(tmp_path / "store", **env))
+        return workers[-1]
+
+    yield start
+    for w in workers:
+        if w.proc.poll() is None:
+            w.stop()
+
+
+def test_two_processes_write_and_nothing_is_lost(spawn):
+    a, b = spawn(), spawn()
+    names = [[f"{who}{i}.md" for i in range(6)] for who in "AB"]
+
+    def write(worker, files):
+        return [worker.upsert(f, 20, seed=i) for i, f in enumerate(files)]
+
+    with ThreadPoolExecutor(2) as pool:
+        results = [r for part in pool.map(write, (a, b), names) for r in part]
+    assert all(r["ok"] and r["added"] == 20 for r in results), results
+
+    for w in (a, b):
+        assert w.call("count")["chunk_count"] == 240
+        assert w.call("health")["chunk_count"] == 240
+    a.stop()
+    b.stop()
+    fresh = spawn()
+    assert fresh.call("health")["chunk_count"] == 240
+    assert [s["source_file"] for s in fresh.call("list_sources")["sources"]] == sorted(names[0] + names[1])
+
+
+def test_reader_sees_documents_indexed_by_another_process(spawn):
+    daemon, app = spawn(), spawn()
+    assert daemon.call("health")["chunk_count"] == 0
+    assert app.upsert("notes.md", 3, text="zanzibar")["ok"]
+    assert daemon.call("count")["chunk_count"] == 3
+    hits = daemon.call("search", query_text="zanzibar", mode="keyword", top_k=3)["hits"]
+    assert {h["source_file"] for h in hits} == {"notes.md"}
+
+
+def test_foreign_writer_makes_requests_fail_instead_of_opening_unlocked(spawn, tmp_path):
+    import epzero
+
+    first = spawn()
+    assert first.upsert("kept.md", 5)["ok"]
+    first.stop()
+    # A holder that does not know the hand-off protocol, such as an older Kairo build.
+    col = epzero.Collection.open(str(tmp_path / "store" / "collection"))
+    try:
+        w = spawn(KAIRO_STORE_LOCK_TIMEOUT_S="0.3")
+        resp = w.upsert("new.md", 5)
+        assert resp["ok"] is False and resp["code"] == "store_locked"
+        assert w.call("count")["chunk_count"] == 5  # needs no lock
+    finally:
+        col.close()
+    assert w.upsert("new.md", 5)["ok"]  # recovers once the holder is gone
+    assert w.call("health")["chunk_count"] == 10
+    assert not list((tmp_path / "store").glob("_kairo_want.*"))
+
+
+def test_real_open_errors_are_reported(spawn, tmp_path):
+    w = spawn()
+    assert w.upsert("a.md", 5)["ok"]
+    w.stop()
+    (tmp_path / "store" / "collection" / "durable.json").write_text("{broken", encoding="utf-8")
+    resp = spawn().call("health")
+    assert resp["ok"] is False and resp["code"] == "store_error"
+
+
+def test_killed_holder_loses_no_acknowledged_write(spawn):
+    a = spawn()
+    assert a.upsert("a.md", 30)["ok"]
+    a.proc.kill()
+    a.proc.wait()
+    b = spawn()
+    assert b.call("health")["chunk_count"] == 30
+
+
+def test_failed_replacement_keeps_the_previous_version(spawn):
+    w = spawn()
+    assert w.upsert("a.md", 5, text="original")["ok"]
+    assert w.upsert("a.md", 3, dim=DIM + 1)["ok"] is False
+    assert w.call("health")["chunk_count"] == 5
+    assert w.upsert("a.md", 2, text="shorter")["ok"]
+    assert w.call("health")["chunk_count"] == 2
+    assert w.call("search", query_text="original", mode="keyword", top_k=5)["hits"] == []
+
+
+def test_lost_or_corrupt_sidecar_is_rebuilt(spawn, tmp_path):
+    w = spawn()
+    assert w.upsert("a.md", 4)["ok"] and w.upsert("b.md", 3)["ok"]
+    w.stop()
+    sidecar = tmp_path / "store" / "_kairo_sources.json"
+    for damage in (lambda: sidecar.write_text("", encoding="utf-8"), sidecar.unlink):
+        damage()
+        w = spawn()
+        w.call("health")
+        assert {s["source_file"]: s["chunk_count"] for s in w.call("list_sources")["sources"]} == {"a.md": 4, "b.md": 3}
+        assert w.call("remove_source", source_file="a.md")["removed"] == 4
+        assert w.upsert("a.md", 4)["ok"]
+        w.stop()
+
+
+def test_clear_erases_text_from_disk_and_other_processes(spawn, tmp_path):
+    a, b = spawn(), spawn()
+    assert a.upsert("secret.md", 5, text="xylophone-secret")["ok"]
+    assert b.call("health")["chunk_count"] == 5
+    assert a.call("clear")["ok"]
+    assert b.call("health")["chunk_count"] == 0
+    assert b.upsert("next.md", 2)["ok"]
+    a.stop()
+    b.stop()
+    for f in (tmp_path / "store").rglob("*"):
+        if f.is_file():
+            assert b"xylophone-secret" not in f.read_bytes(), f
+
+
+def test_dense_search_is_close_to_exact(spawn):
+    w = spawn()
+    n = 3000
+    rng = np.random.default_rng(3)
+    vecs = rng.standard_normal((n, DIM))
+    vecs /= np.linalg.norm(vecs, axis=1, keepdims=True)
+    for start in range(0, n, 500):
+        assert w.call("upsert", source_file=f"f{start}", chunks=[
+            {"chunk_index": i, "text": "t", "embedding": vecs[i].tolist()} for i in range(start, start + 500)
+        ])["ok"]
+    found = 0
+    for q in rng.standard_normal((30, DIM)):
+        q /= np.linalg.norm(q)
+        truth = set(np.argsort(-(vecs @ q))[:10].tolist())
+        found += len(truth & {h["chunk_index"] for h in w.call("search", vector=q.tolist(), mode="dense", top_k=10)["hits"]})
+    assert found / 300 >= 0.99
+
+
+def test_handoff_is_quick(spawn):
+    a, b = spawn(), spawn()
+    assert a.upsert("a.md", 20)["ok"]
+    t0 = time.perf_counter()
+    assert b.call("health")["chunk_count"] == 20
+    assert time.perf_counter() - t0 < 5

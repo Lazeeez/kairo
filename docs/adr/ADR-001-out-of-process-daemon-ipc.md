@@ -18,3 +18,6 @@ For zero-friction daily usability, `Kairo.App` checks daemon availability with a
 - **Pros:** Crash isolation between native ML runtimes and WPF UI; warm GPU/CPU sessions persist across UI restarts; shared runtime across UI and CLI; background RAM watchdog can evict idle sessions independently.
 - **Cons:** Slight serialization overhead (~0.3–1 ms per request) over local named pipes and two binaries to package.
 - **Why Named Pipes over Local HTTP/gRPC:** Zero TCP port conflicts, no firewall prompts on corporate Windows machines, and native Windows ACL support for per-user isolation.
+
+## Amendment (December 2026)
+The daemon is no longer installed as a Windows Service. A service runs as LocalSystem, while the pipe only admits the account the daemon runs under, so the app could never connect to it. It also gave the model runtime full system rights. `packaging/install-service.ps1` now registers a task that starts the daemon at sign-in, as the user. The model named above has since been replaced by Qwen2.5-1.5B, Qwen3-4B and Phi-4-mini.

@@ -16,6 +16,9 @@ public sealed record RagSearchHit(
     double RrfScore = 0,
     string SourceType = "doc");
 
+/// <summary>The local document store could not complete a request. Nothing was silently dropped.</summary>
+public sealed class VectorStoreException(string message, Exception? inner = null) : Exception(message, inner);
+
 public interface IVectorStore : IDisposable
 {
     string BackendName { get; }
@@ -49,12 +52,28 @@ public sealed class EpzeroVectorStore : IVectorStore
     private string _simd = "unknown";
     private string _version = "unknown";
     private int _cachedChunkCount;
+    private string _lastStderr = "";
+
+    /// <summary>Why the worker could not start, for messages shown to the user.</summary>
+    public string? StartError { get; private set; }
 
     public string BackendName => _available
         ? $"Epzero {_version} C++20 ({_simd.ToUpperInvariant()} HNSW + BM25 + WAL)"
         : "Epzero (Unavailable)";
     public bool IsEpzeroActive => _available;
-    public int ChunkCount => _cachedChunkCount;
+
+    /// <summary>
+    /// Asks the worker each time: another Kairo process (the app, the CLI) may have indexed files
+    /// since this one started. The worker answers from a small index file without taking the lock.
+    /// </summary>
+    public int ChunkCount
+    {
+        get
+        {
+            try { RefreshCount(); } catch (VectorStoreException) { }
+            return _cachedChunkCount;
+        }
+    }
 
     public EpzeroVectorStore(string storeDir, string? workerScriptPath = null, int dim = 384)
     {
@@ -82,15 +101,20 @@ public sealed class EpzeroVectorStore : IVectorStore
 
     private bool TryStartWorker()
     {
-        if (!File.Exists(_workerScript)) return false;
+        if (!File.Exists(_workerScript))
+        {
+            StartError = $"worker script not found: {_workerScript}";
+            return false;
+        }
 
         lock (_rpcLock)
         {
             StopWorkerUnsafe();
             try
             {
-                var psi = new ProcessStartInfo("python", $"\"{_workerScript}\" \"{_storeDir}\" {_dim}")
+                var psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("KAIRO_PYTHON") is { Length: > 0 } py ? py : "python")
                 {
+                    ArgumentList = { _workerScript, _storeDir, _dim.ToString(System.Globalization.CultureInfo.InvariantCulture) },
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardInput = true,
@@ -106,10 +130,16 @@ public sealed class EpzeroVectorStore : IVectorStore
                 if (_proc == null) return false;
                 _stdin = _proc.StandardInput;
                 _stdout = _proc.StandardOutput;
+                // Drain stderr: a full pipe would block the worker, and the last line explains failures.
+                _lastStderr = "";
+                _proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) _lastStderr = e.Data; };
+                _proc.BeginErrorReadLine();
 
                 var readTask = _stdout.ReadLineAsync();
-                if (!readTask.Wait(TimeSpan.FromSeconds(8)) || string.IsNullOrWhiteSpace(readTask.Result))
+                if (!readTask.Wait(TimeSpan.FromSeconds(20)) || string.IsNullOrWhiteSpace(readTask.Result))
                 {
+                    _proc.WaitForExit(500);
+                    StartError = _lastStderr.Length > 0 ? _lastStderr : "the worker did not start in time";
                     StopWorkerUnsafe();
                     return false;
                 }
@@ -120,71 +150,74 @@ public sealed class EpzeroVectorStore : IVectorStore
                     _available = true;
                     _version = doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() ?? "1.4.0" : "1.4.0";
                     _simd = doc.RootElement.TryGetProperty("simd", out var s) ? s.GetString() ?? "avx2" : "avx2";
-                    RefreshCountUnsafe();
+                    StartError = null;
                     return true;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                StartError = ex.Message;
                 StopWorkerUnsafe();
             }
             return false;
         }
     }
 
-    private JsonDocument? CallRpc(object payload)
+    /// <summary>Sends one request. Throws <see cref="VectorStoreException"/> unless the worker reports success.</summary>
+    private JsonDocument CallRpc(object payload)
     {
         lock (_rpcLock)
         {
-            if (!_available || _proc == null || _proc.HasExited)
-            {
-                if (!TryStartWorker()) return null;
-            }
+            if ((!_available || _proc == null || _proc.HasExited) && !TryStartWorker())
+                throw new VectorStoreException($"The Epzero worker could not start ({StartError}).");
+
+            string? line;
             try
             {
-                string json = JsonSerializer.Serialize(payload);
-                _stdin!.WriteLine(json);
+                _stdin!.WriteLine(JsonSerializer.Serialize(payload));
                 _stdin.Flush();
-                string? line = _stdout!.ReadLine();
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    _available = false;
-                    return null;
-                }
-                return JsonDocument.Parse(line);
+                line = _stdout!.ReadLine();
             }
-            catch
+            catch (IOException ex)
             {
                 _available = false;
-                return null;
+                throw new VectorStoreException($"The Epzero worker stopped unexpectedly. {_lastStderr}".Trim(), ex);
+            }
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                _available = false;
+                throw new VectorStoreException($"The Epzero worker stopped unexpectedly. {_lastStderr}".Trim());
+            }
+
+            var doc = JsonDocument.Parse(line);
+            if (doc.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)
+                return doc;
+            using (doc)
+            {
+                string error = doc.RootElement.TryGetProperty("error", out var e) ? e.GetString() ?? "" : "";
+                throw new VectorStoreException(error.Length > 0 ? error : "The Epzero worker reported an unknown error.");
             }
         }
     }
 
-    private void RefreshCountUnsafe()
+    private void RefreshCount()
     {
-        try
-        {
-            _stdin!.WriteLine("{\"op\":\"health\"}");
-            _stdin.Flush();
-            string? line = _stdout!.ReadLine();
-            if (!string.IsNullOrWhiteSpace(line))
-            {
-                using var doc = JsonDocument.Parse(line);
-                if (doc.RootElement.TryGetProperty("chunk_count", out var cc))
-                    _cachedChunkCount = cc.GetInt32();
-            }
-        }
-        catch { }
+        using var doc = CallRpc(new { op = "count" });
+        _cachedChunkCount = doc.RootElement.GetProperty("chunk_count").GetInt32();
     }
 
     public VectorStoreHealth GetHealth()
     {
-        using var doc = CallRpc(new { op = "health" });
-        if (doc == null || !doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+        JsonDocument reply;
+        try
         {
-            return new VectorStoreHealth(BackendName, false, _version, _simd, "unavailable", false, _cachedChunkCount, 0, "Epzero worker offline");
+            reply = CallRpc(new { op = "health" });
         }
+        catch (VectorStoreException ex)
+        {
+            return new VectorStoreHealth(BackendName, _available, _version, _simd, "unavailable", false, _cachedChunkCount, 0, ex.Message);
+        }
+        using var doc = reply;
         var root = doc.RootElement;
         _cachedChunkCount = root.TryGetProperty("chunk_count", out var cc) ? cc.GetInt32() : 0;
         int srcCount = root.TryGetProperty("source_count", out var sc) ? sc.GetInt32() : 0;
@@ -209,7 +242,7 @@ public sealed class EpzeroVectorStore : IVectorStore
     public IReadOnlyList<RagSourceInfo> ListSources()
     {
         using var doc = CallRpc(new { op = "list_sources" });
-        if (doc == null || !doc.RootElement.TryGetProperty("sources", out var arr)) return [];
+        var arr = doc.RootElement.GetProperty("sources");
         var list = new List<RagSourceInfo>();
         foreach (var el in arr.EnumerateArray())
         {
@@ -237,12 +270,9 @@ public sealed class EpzeroVectorStore : IVectorStore
             chunks = chunks.Select(c => new { chunk_index = c.ChunkIndex, text = c.Text, embedding = c.Embedding }).ToArray()
         };
         using var doc = CallRpc(payload);
-        if (doc == null || !doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
-            return (0, 0);
-
         int added = doc.RootElement.TryGetProperty("added", out var a) ? a.GetInt32() : 0;
         double ms = doc.RootElement.TryGetProperty("elapsed_ms", out var e) ? e.GetDouble() : 0;
-        _ = GetHealth();
+        RefreshCount();
         return (added, ms);
     }
 
@@ -263,8 +293,7 @@ public sealed class EpzeroVectorStore : IVectorStore
             where
         };
         using var doc = CallRpc(payload);
-        if (doc == null || !doc.RootElement.TryGetProperty("hits", out var arr))
-            return ([], 0, mode);
+        var arr = doc.RootElement.GetProperty("hits");
 
         var hits = new List<RagSearchHit>();
         foreach (var el in arr.EnumerateArray())
@@ -285,15 +314,15 @@ public sealed class EpzeroVectorStore : IVectorStore
     public int RemoveSource(string sourceFile)
     {
         using var doc = CallRpc(new { op = "remove_source", source_file = sourceFile });
-        int removed = doc != null && doc.RootElement.TryGetProperty("removed", out var r) ? r.GetInt32() : 0;
-        _ = GetHealth();
+        int removed = doc.RootElement.TryGetProperty("removed", out var r) ? r.GetInt32() : 0;
+        RefreshCount();
         return removed;
     }
 
     public double MaintainAndCheckpoint()
     {
         using var doc = CallRpc(new { op = "maintain" });
-        return doc != null && doc.RootElement.TryGetProperty("elapsed_ms", out var e) ? e.GetDouble() : 0;
+        return doc.RootElement.TryGetProperty("elapsed_ms", out var e) ? e.GetDouble() : 0;
     }
 
     public void Clear()
@@ -311,7 +340,7 @@ public sealed class EpzeroVectorStore : IVectorStore
             {
                 _stdin.WriteLine("{\"op\":\"shutdown\"}");
                 _stdin.Flush();
-                _proc.WaitForExit(1000);
+                _proc.WaitForExit(5000);
             }
         }
         catch { }
@@ -337,24 +366,55 @@ public sealed class InMemorySimdVectorStore : IVectorStore
     private sealed record StoredChunk(string SourceFile, string SourcePath, string SourceType, string Sha256, int ChunkIndex, string Text, float[] Embedding, string IndexedUtc);
 
     private readonly string _indexPath;
+    private readonly string? _reason;
+    private readonly Mutex _mutex;
     private readonly List<StoredChunk> _chunks = [];
+    private (DateTime WrittenUtc, long Length) _loadedVersion;
 
-    public string BackendName => $"Built-in SIMD Fallback (Vector<{Vector<float>.Count}f> + BM25 RRF)";
+    public string BackendName => $"Built-in SIMD Fallback (Vector<{Vector<float>.Count}f> + keyword RRF)";
     public bool IsEpzeroActive => false;
-    public int ChunkCount => _chunks.Count;
+    public int ChunkCount => Locked(() => _chunks.Count);
 
-    public InMemorySimdVectorStore(string storageDir)
+    /// <param name="storageDir">Folder holding <c>rag_index_fallback.json</c>.</param>
+    /// <param name="reason">Why Epzero is not in use, shown in the store's health line.</param>
+    public InMemorySimdVectorStore(string storageDir, string? reason = null)
     {
         Directory.CreateDirectory(storageDir);
-        _indexPath = Path.Combine(storageDir, "rag_index_fallback.json");
-        Load();
+        _indexPath = Path.GetFullPath(Path.Combine(storageDir, "rag_index_fallback.json"));
+        _reason = reason;
+        byte[] id = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(_indexPath.ToUpperInvariant()));
+        _mutex = new Mutex(false, @"Local\Kairo.RagFallback." + Convert.ToHexString(id, 0, 8));
+    }
+
+    /// <summary>
+    /// Runs one operation while no other thread or Kairo process uses the index file, on the
+    /// contents currently on disk. Without this, two processes would overwrite each other's files.
+    /// </summary>
+    private T Locked<T>(Func<T> action)
+    {
+        bool held;
+        try { held = _mutex.WaitOne(TimeSpan.FromSeconds(15)); }
+        catch (AbandonedMutexException) { held = true; }
+        if (!held) throw new VectorStoreException("The knowledge base is in use by another Kairo process. Nothing was changed.");
+        try
+        {
+            ReloadIfChanged();
+            return action();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _loadedVersion = default; // memory may be ahead of the file, so read it again next time
+            throw new VectorStoreException($"The local index file could not be used: {ex.Message}", ex);
+        }
+        finally { _mutex.ReleaseMutex(); }
     }
 
     public VectorStoreHealth GetHealth() => new(
         BackendName, false, "fallback", Vector.IsHardwareAccelerated ? $"SIMD-{Vector<float>.Count}x" : "Scalar",
-        Environment.MachineName, true, _chunks.Count, ListSources().Count, "Fallback active (install epzero for C++20 HNSW + WAL)");
+        Environment.MachineName, true, ChunkCount, ListSources().Count,
+        _reason ?? "Fallback active (install epzero for C++20 HNSW + WAL)");
 
-    public IReadOnlyList<RagSourceInfo> ListSources() =>
+    public IReadOnlyList<RagSourceInfo> ListSources() => Locked(() =>
         _chunks.GroupBy(c => c.SourceFile, StringComparer.OrdinalIgnoreCase)
                .Select(g =>
                {
@@ -362,10 +422,10 @@ public sealed class InMemorySimdVectorStore : IVectorStore
                    return new RagSourceInfo(first.SourceFile, first.SourcePath, first.SourceType, first.Sha256, g.Count(), first.IndexedUtc);
                })
                .OrderBy(s => s.SourceFile, StringComparer.OrdinalIgnoreCase)
-               .ToList();
+               .ToList());
 
     public (int Added, double ElapsedMs) UpsertSource(
-        string sourceFile, string sourcePath, string sourceType, string sha256, IReadOnlyList<RagChunkPayload> chunks)
+        string sourceFile, string sourcePath, string sourceType, string sha256, IReadOnlyList<RagChunkPayload> chunks) => Locked(() =>
     {
         var sw = Stopwatch.StartNew();
         _chunks.RemoveAll(c => c.SourceFile.Equals(sourceFile, StringComparison.OrdinalIgnoreCase));
@@ -375,10 +435,14 @@ public sealed class InMemorySimdVectorStore : IVectorStore
         Save();
         sw.Stop();
         return (chunks.Count, Math.Round(sw.Elapsed.TotalMilliseconds, 2));
-    }
+    });
 
     public (IReadOnlyList<RagSearchHit> Hits, double ElapsedMs, string EffectiveMode) Search(
         float[]? queryEmbedding, string queryText, int topK = 4, string mode = "hybrid", string? sourceTypeFilter = null)
+        => Locked(() => SearchCore(queryEmbedding, queryText, topK, mode, sourceTypeFilter));
+
+    private (IReadOnlyList<RagSearchHit> Hits, double ElapsedMs, string EffectiveMode) SearchCore(
+        float[]? queryEmbedding, string queryText, int topK, string mode, string? sourceTypeFilter)
     {
         var sw = Stopwatch.StartNew();
         var pool = string.IsNullOrWhiteSpace(sourceTypeFilter)
@@ -426,22 +490,24 @@ public sealed class InMemorySimdVectorStore : IVectorStore
         return (hits, Math.Round(sw.Elapsed.TotalMilliseconds, 2), mode);
     }
 
-    public int RemoveSource(string sourceFile)
+    public int RemoveSource(string sourceFile) => Locked(() =>
     {
         int removed = _chunks.RemoveAll(c => c.SourceFile.Equals(sourceFile, StringComparison.OrdinalIgnoreCase));
         if (removed > 0) Save();
         return removed;
-    }
+    });
 
-    public double MaintainAndCheckpoint() { Save(); return 0.5; }
+    public double MaintainAndCheckpoint() => 0; // every change is already written to disk
 
-    public void Clear()
+    public void Clear() => Locked(() =>
     {
         _chunks.Clear();
-        try { if (File.Exists(_indexPath)) File.Delete(_indexPath); } catch { }
-    }
+        File.Delete(_indexPath);
+        _loadedVersion = default;
+        return 0;
+    });
 
-    public void Dispose() { }
+    public void Dispose() => _mutex.Dispose();
 
     private static double SimdDot(float[] a, float[] b)
     {
@@ -476,19 +542,36 @@ public sealed class InMemorySimdVectorStore : IVectorStore
 
     private void Save()
     {
-        try { File.WriteAllText(_indexPath, JsonSerializer.Serialize(_chunks)); } catch { }
+        string tmp = _indexPath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(_chunks));
+        File.Move(tmp, _indexPath, overwrite: true);
+        _loadedVersion = CurrentVersion();
     }
 
-    private void Load()
+    private (DateTime, long) CurrentVersion()
     {
-        try
+        var info = new FileInfo(_indexPath);
+        return info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
+    }
+
+    private void ReloadIfChanged()
+    {
+        var version = CurrentVersion();
+        if (version == _loadedVersion) return;
+        _chunks.Clear();
+        if (File.Exists(_indexPath))
         {
-            if (File.Exists(_indexPath))
+            try
             {
-                var loaded = JsonSerializer.Deserialize<List<StoredChunk>>(File.ReadAllText(_indexPath));
-                if (loaded != null) _chunks.AddRange(loaded);
+                _chunks.AddRange(JsonSerializer.Deserialize<List<StoredChunk>>(File.ReadAllText(_indexPath)) ?? []);
+            }
+            catch (JsonException)
+            {
+                // Keep the unreadable file for recovery instead of overwriting it with an empty index.
+                File.Move(_indexPath, _indexPath + $".corrupt-{DateTime.UtcNow:yyyyMMddHHmmss}", overwrite: true);
+                version = default;
             }
         }
-        catch { }
+        _loadedVersion = version;
     }
 }

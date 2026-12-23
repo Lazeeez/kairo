@@ -1,0 +1,159 @@
+{
+ "note": "Hand-written prompts for checking the intent router. 'first' was written before the example-based router existed and had been read while it was designed. 'heldout' was written and frozen before the router's rules and examples. Neither set may be copied into intent_examples.json (a test checks this).",
+ "first": {
+  "summarize": [
+   "What are the main points of this contract?",
+   "Shorten this chapter to a few sentences.",
+   "この記事の要点を教えて",
+   "I have two minutes, what does this paper say?",
+   "Boil this thread down for my manager."
+  ],
+  "rewrite_polish": [
+   "Make this apology sound less stiff.",
+   "Fix the grammar in my cover letter.",
+   "この文章をもっと柔らかくして",
+   "Can you word this complaint more diplomatically?",
+   "This paragraph is clumsy, improve it."
+  ],
+  "explain_code": [
+   "What does this regex match?",
+   "Why does my loop never terminate?",
+   "Walk me through this recursive function.",
+   "このコードは何をしていますか",
+   "Is there a race condition in this Go snippet?"
+  ],
+  "translate_en_ja": [
+   "How do I say 'see you next week' in Japanese?",
+   "Put this paragraph into English.",
+   "これを英語にして",
+   "Japanese version of this email, please.",
+   "Render this notice in formal Japanese."
+  ],
+  "extract_tasks": [
+   "What did everyone promise to do in this meeting?",
+   "List who owes what by Friday.",
+   "やることを一覧にして",
+   "Which items are still open here?",
+   "Make a checklist from this transcript."
+  ],
+  "troubleshoot": [
+   "My printer keeps going offline.",
+   "Bluetooth headphones won't pair with my PC.",
+   "画面が真っ暗になります",
+   "Windows Update is stuck at 30 percent.",
+   "The laptop overheats when I open a browser."
+  ],
+  "visual_qa": [
+   "What does the graph in the picture show?",
+   "Which button is highlighted in this image?",
+   "この写真には何が写っていますか",
+   "Read the sign in this photo.",
+   "What is wrong with the layout in this screen?"
+  ],
+  "general_chat": [
+   "What is the capital of Japan?",
+   "Recommend a good book about Rome.",
+   "Why is the sky blue?",
+   "おすすめの朝食は？",
+   "How far away is the Moon?"
+  ]
+ },
+ "heldout": {
+  "summarize": [
+   "Give me the gist of this email chain.",
+   "TL;DR please",
+   "What's the takeaway from this earnings report?",
+   "Condense the attached policy into five bullets.",
+   "I missed the standup, catch me up from these notes.",
+   "Cut this 10-page proposal down to one paragraph.",
+   "Is there anything important in this newsletter?",
+   "この会議の議事録を短くまとめて",
+   "長いので3行でお願いします",
+   "この論文は結局何を言っているの？"
+  ],
+  "rewrite_polish": [
+   "This sounds too aggressive, tone it down.",
+   "Proofread this before I send it to the client.",
+   "Make my bio more confident.",
+   "Rephrase the second sentence so it flows.",
+   "Can you turn these rough notes into a proper email?",
+   "Shorter and friendlier, please.",
+   "My English is bad, correct this message.",
+   "このメールを丁寧な表現に直して",
+   "誤字脱字をチェックしてください",
+   "もっと自然な言い回しにしてほしい"
+  ],
+  "explain_code": [
+   "What's the time complexity of this function?",
+   "Why am I getting a NullReferenceException here?",
+   "Explain what this SQL join does.",
+   "How does the useEffect dependency array work in this component?",
+   "This unit test fails on CI but passes locally, why?",
+   "What does `git rebase --onto` do?",
+   "Is this C pointer arithmetic safe?",
+   "この関数の役割を説明して",
+   "このエラーのスタックトレースはどういう意味ですか",
+   "なぜこのクエリは遅いのでしょうか"
+  ],
+  "translate_en_ja": [
+   "Translate this to Japanese: the meeting is moved to 3 pm.",
+   "How would a native speaker write this in Japanese?",
+   "What does 'otsukaresama' mean in English?",
+   "Turn my reply into polite Japanese for a customer.",
+   "I need an English version of this memo.",
+   "Say 'thank you for waiting' in keigo.",
+   "Convert the text below from Japanese to English.",
+   "次の文を日本語に訳してください: Please find the report attached.",
+   "この契約書を英訳して",
+   "「検討します」は英語でどう言いますか"
+  ],
+  "extract_tasks": [
+   "Pull the action items out of these notes.",
+   "What do I need to do before Thursday according to this email?",
+   "Turn this chat log into a to-do list.",
+   "Who is responsible for the budget follow-up?",
+   "List the deadlines mentioned here.",
+   "What are my next steps from this call?",
+   "Find every commitment I made in this thread.",
+   "この議事録からタスクを抜き出して",
+   "担当者と期限を表にまとめて",
+   "今週中にやるべきことは何ですか、このメールから教えて"
+  ],
+  "troubleshoot": [
+   "My Wi-Fi drops every few minutes.",
+   "Excel crashes whenever I open a large file.",
+   "The external monitor isn't detected after sleep.",
+   "No sound comes out of my speakers.",
+   "My PC takes ten minutes to boot.",
+   "Outlook keeps asking for my password.",
+   "How do I fix a blue screen that says MEMORY_MANAGEMENT?",
+   "USBメモリが認識されません",
+   "パソコンの動作がとても重いです",
+   "Teamsでマイクが使えない"
+  ],
+  "visual_qa": [
+   "Describe this screenshot.",
+   "What trend does this chart show?",
+   "Can you read the handwriting in this picture?",
+   "What error is displayed in the snip?",
+   "Who or what is in the background of this photo?",
+   "What color is the warning icon on the screen?",
+   "Explain this diagram.",
+   "この画像の文字を読み取って",
+   "グラフの一番高い値はいくつですか",
+   "このスクリーンショットに何が表示されていますか"
+  ],
+  "general_chat": [
+   "Who wrote Pride and Prejudice?",
+   "Give me three ideas for a weekend trip.",
+   "What's a good way to learn to cook?",
+   "How many feet are in a mile?",
+   "Tell me a joke.",
+   "What's the difference between tea and coffee?",
+   "Should I learn piano or guitar first?",
+   "日本で一番高い山は？",
+   "面白い映画を教えて",
+   "ストレス解消の方法はありますか"
+  ]
+ }
+}

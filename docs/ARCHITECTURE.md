@@ -21,7 +21,7 @@ flowchart TB
         PIPE["Line-Delimited JSON-RPC + Streaming Token Frames"]
     end
 
-    subgraph DAEMON["Kairo.Daemon (Windows Background Service)"]
+    subgraph DAEMON["Kairo.Daemon (background process, runs as the signed-in user)"]
         GUARD["PrivacyGuard (PII Regex/Luhn + EN/JA Markers + Neural Tier)"]
         ROUTER["HybridRouter (Hardware, Power, RAM, Privacy, Offline Policy)"]
         PIPE_ENG["KairoPipeline Multimodal Orchestrator"]
@@ -30,7 +30,7 @@ flowchart TB
     end
 
     subgraph RUNTIME["Kairo.Inference (Local + Optional Hybrid Runtimes)"]
-        GENAI["ONNX Runtime GenAI (DirectML GPU / CPU)\nPhi-3-mini-4k INT4 AWQ"]
+        GENAI["ONNX Runtime GenAI (DirectML GPU / CPU)\nQwen2.5-1.5B, Qwen3-4B or Phi-4-mini, INT4"]
         ORT["ONNX Runtime (DirectML / CPU)\nResNet-18, Intent Router, Ink CNN, Audio VAD"]
         WHISPER["Whisper.net (Local Offline ASR)\nggml-base.bin (EN + JA)"]
         CLOUD["Optional CloudLlmClient (HTTPS)\nPublic Prompts Only"]
@@ -72,7 +72,7 @@ sequenceDiagram
     participant P as Kairo.Platform (Win32/WinRT)
     participant D as Kairo.Daemon (Named Pipe)
     participant G as PrivacyGuard & HybridRouter
-    participant R as ONNX DirectML / Phi-3
+    participant R as ONNX Runtime (local models)
 
     U->>A: Press Ctrl+Shift+Space (or Snip / Voice / Ink)
     A->>P: CaptureForeground(), Windows.Media.Ocr, WinMM Mic
@@ -98,8 +98,8 @@ sequenceDiagram
 |---|---|---|
 | `Kairo.Core` | `net8.0` | Zero-Win32 portable contracts, `PrivacyGuard`, `HybridRouter`, `KairoPipeClient`, `TelemetryAndDiagnostics`. |
 | `Kairo.Platform` | `net8.0-windows10.0.19041.0` | Win32 foreground window/clipboard, DXGI GPU enumeration, `GetSystemPowerStatus`, `GlobalMemoryStatusEx`, `Windows.Media.Ocr`, screen region capture, WinMM 16 kHz microphone PCM + log-mel DSP, global hotkey & paste-back. |
-| `Kairo.Inference` | `net8.0-windows10.0.19041.0` | `ModelCatalog` (SHA-256 verification + LRU session eviction), `OnnxHelperEngine`, `Phi3GenAiEngine` (ONNX Runtime GenAI DirectML + CPU fallback), `WhisperAsrEngine`, `CloudLlmClient`, `KairoPipeline`. |
-| `Kairo.Daemon` | `net8.0-windows10.0.19041.0` | Windows Service host (`Microsoft.Extensions.Hosting.WindowsServices`), Named Pipe IPC server, RAM pressure watchdog. |
+| `Kairo.Inference` | `net8.0-windows10.0.19041.0` | `ModelCatalog` (signature and SHA-256 check before every load, LRU session eviction), `OnnxHelperEngine`, `LocalSlmEngine` in `Phi3GenAiEngine.cs` (ONNX Runtime GenAI, DirectML + CPU fallback), `LocalRagEngine` + `EpzeroVectorStore`, `WhisperAsrEngine`, `CloudLlmClient`, `KairoPipeline`. |
+| `Kairo.Daemon` | `net8.0-windows10.0.19041.0` | Named Pipe IPC server for the signed-in user, started by `Launch-Kairo.ps1` or a sign-in task, RAM pressure watchdog. |
 | `Kairo.App` | `net8.0-windows10.0.19041.0` | Raycast/Spotlight-style WPF floating bar, full-screen drag-to-snip overlay, system tray icon, InkCanvas drawer, collapsible Inspector. |
 | `Kairo.Cli` | `net8.0-windows10.0.19041.0` | Headless CLI (`probe`, `verify`, `ask`, `bench`, `diagnose`) for profiling and CI validation. |
 
@@ -110,7 +110,25 @@ sequenceDiagram
 | Component | Resident Footprint | Lifecycle Policy |
 |---|---|---|
 | `Kairo.App` (WPF UI) | ~65–95 MB RAM | Always light; no ML weights loaded when Daemon is active. |
-| `Phi-3-mini-4k INT4 AWQ` | ~2.3 GB VRAM (GPU) or ~2.5 GB RAM (CPU) | Lazy-loaded on first prompt; stays warm in Daemon; unloadable under pressure. |
+| One local LLM at a time | 1.34 GB (Qwen2.5-1.5B), 3.05 GB (Qwen3-4B) or 3.41 GB (Phi-4-mini) of weights, plus KV cache | Lazy-loaded on first prompt; stays warm in Daemon; released after 5 idle minutes or when another app needs the GPU. |
 | `Whisper ggml-base.bin` | ~180–260 MB RAM | Lazy-loaded only when Voice is used. |
 | `ONNX Helper Sessions` | ~15–90 MB RAM combined | Cached in `ModelCatalog` with LRU eviction when free RAM < 1.8 GB. |
-| **Total Steady-State** | **< 2.7 GB VRAM + < 0.6 GB RAM** | Comfortably coexists with VS Code, browser, and Docker on 16–32 GB laptops. |
+| **Total Steady-State** | About 1.6–4 GB VRAM, depending on the model, + < 0.6 GB RAM | Without a usable GPU the LLM weights are in RAM instead. |
+
+---
+
+## 5. Sharing the Document Index Between Processes
+
+The daemon answers questions while the app or CLI indexes files, so several processes use one Epzero store, which allows a single writer. The workers take turns:
+
+1. A worker opens the store under its exclusive lock and keeps it open.
+2. Another worker that needs it creates a request file and retries for up to 15 seconds.
+3. The holder notices the file between requests, writes a checkpoint and closes the store. The other worker opens it and reads the current contents.
+
+If the store cannot be obtained, the operation fails with a message and nothing changes. The store is never opened without the lock.
+
+---
+
+## 6. NPU Support Is Not Active
+
+`SiliconEpRouter` contains a provider order for Qualcomm (QNN) and Intel (OpenVINO) NPUs, but no code path uses it, and the project only ships the DirectML build of ONNX Runtime. Every model runs on DirectML or the CPU. Using an NPU would need the matching ONNX Runtime package, models compiled for it, and hardware to test on.

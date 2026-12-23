@@ -1,17 +1,44 @@
 """
-Benchmarks Epzero 1.4.0 C++20 (AVX2 SIMD HNSW + BM25 Hybrid) vs naive flat brute-force cosine scan
-on 384-dim embeddings matching Multilingual E5-Small used in Kairo v4.0.
-Generates real measured JSON results + dark-theme chart `docs/assets/epzero_rag_benchmark.png`.
+Benchmarks Epzero's HNSW search against an exact cosine scan on 384-dim vectors, the size Kairo's
+E5-Small embeddings have. The vectors are random, which is the hardest case for a graph index: real
+document embeddings cluster, and recall on them is higher.
+
+Two configurations are measured: an index tuned for 95% recall, and the search Kairo's document
+store really runs (`epzero_worker.py`: M=16, ef=SEARCH_EF).
+
+Writes docs/epzero_benchmark.json and docs/assets/epzero_rag_benchmark.png.
 """
 from __future__ import annotations
 
 import json
+import tempfile
 import time
 from pathlib import Path
 
 import epzero
 import matplotlib.pyplot as plt
 import numpy as np
+
+from epzero_worker import SEARCH_EF
+
+
+def kairo_store_search(vecs: np.ndarray, queries: np.ndarray, truth: list[set[int]], top_k: int) -> tuple[float, float]:
+    """Recall and P95 latency of dense search with the settings epzero_worker.py uses."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        col = epzero.Collection.open(folder, dim=vecs.shape[1], metric="cosine", max_elements=65536, M=16, ef_construction=200)
+        try:
+            for start in range(0, len(vecs), 1000):
+                block = vecs[start : start + 1000]
+                col.add([str(start + i) for i in range(len(block))], block)
+            found, latencies = 0, []
+            for qi in range(len(queries)):
+                t0 = time.perf_counter()
+                hits = col.retrieve(["q"], vectors=queries[qi : qi + 1], k=top_k, ef=SEARCH_EF)["q"]
+                latencies.append((time.perf_counter() - t0) * 1000.0)
+                found += len({int(doc_id) for doc_id, _ in hits} & truth[qi])
+        finally:
+            col.close()
+    return found / (len(queries) * top_k), float(np.percentile(latencies, 95))
 
 
 def benchmark() -> dict:
@@ -65,6 +92,8 @@ def benchmark() -> dict:
         recall_at_10 = float(np.mean(recalls))
         speedup = flat_mean / max(epz_mean, 1e-6)
 
+        kairo_recall, kairo_p95 = kairo_store_search(vecs, queries, gt_indices, top_k)
+
         row = {
             "chunks": n,
             "dim": dim,
@@ -76,11 +105,14 @@ def benchmark() -> dict:
             "epzero_build_ms": round(build_ms, 1),
             "recall_at_10": round(recall_at_10, 4),
             "speedup_x": round(speedup, 2),
+            "kairo_store_recall_at_10": round(kairo_recall, 4),
+            "kairo_store_p95_ms": round(kairo_p95, 3),
         }
         results.append(row)
         print(
             f"N={n:6d} | Flat P95={flat_p95:6.3f}ms | Epzero P95={epz_p95:6.3f}ms "
-            f"| Speedup={speedup:5.2f}x | Recall@10={recall_at_10*100:5.1f}% | Build={build_ms:6.1f}ms"
+            f"| Speedup={speedup:5.2f}x | Recall@10={recall_at_10*100:5.1f}% | Build={build_ms:6.1f}ms "
+            f"| Kairo store R@10={kairo_recall*100:5.1f}% P95={kairo_p95:.3f}ms"
         )
 
     report = {
@@ -89,6 +121,8 @@ def benchmark() -> dict:
         "machine": str(epzero.machine()),
         "dim": dim,
         "top_k": top_k,
+        "vectors": "random unit vectors (worst case for HNSW recall)",
+        "kairo_store_ef": SEARCH_EF,
         "results": results,
     }
     return report
@@ -115,9 +149,9 @@ def plot_chart(report: dict, out_path: Path) -> None:
     b2 = ax1.bar(x + w / 2, epz_p95, w, label="Epzero C++20 AVX2 HNSW (P95)", color="#14B8A6")
     ax1.set_xticks(x)
     ax1.set_xticklabels(labels)
-    ax1.set_xlabel("Indexed Document Chunks (384-dim Multilingual E5-Small)")
+    ax1.set_xlabel("Indexed chunks (random 384-dim vectors)")
     ax1.set_ylabel("Query Latency P95 (ms, lower is better)")
-    ax1.set_title("Local RAG Vector Search Latency: Flat Scan vs Epzero C++20", fontweight="bold", pad=10)
+    ax1.set_title("Search latency: exact scan vs. Epzero tuned for 95% recall", fontweight="bold", pad=10)
     ax1.legend(loc="upper left", frameon=True, facecolor="#0E1117", edgecolor="#334155")
     ax1.set_ylim(0, max(flat_p95) * 1.25)
 
@@ -140,7 +174,7 @@ def plot_chart(report: dict, out_path: Path) -> None:
         h = bar.get_height()
         ax2.text(bar.get_x() + bar.get_width() / 2, h + max(speedups) * 0.03, f"{h:.1f}×\n({r:.1f}% R@10)", ha="center", va="bottom", fontsize=8.5, color="#E2E8F0", fontweight="bold")
 
-    fig.suptitle(f"Kairo v4.0 Local RAG Storage Benchmark — {report['machine']}", fontsize=12, fontweight="bold", color="#F8FAFC", y=0.99)
+    fig.suptitle(f"Kairo local RAG benchmark — {report['machine']}", fontsize=12, fontweight="bold", color="#F8FAFC", y=0.99)
     plt.tight_layout(rect=[0, 0, 1, 0.94])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150, facecolor=fig.get_facecolor())

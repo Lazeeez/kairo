@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text.Json;
 using Kairo.Core;
 using Kairo.Inference;
 using Kairo.Platform;
@@ -65,6 +66,78 @@ public sealed class PrivacyAndRoutingTests
         var phiReq = new KairoRequest("r1c", "Translate", Options: new RoutingOptions(ModelTier: "Phi4"));
         var dPhi = router.Decide(phiReq, MakeHw(dml: true, ac: true), priv, complexityScore: 0.5);
         Assert.Equal("phi-4-mini-int4-dml", dPhi.PrimaryModelId);
+    }
+
+    [Fact]
+    public void HybridRouter_SendsTypedTranslationsToSmartAndWarnsWhenFastAnswers()
+    {
+        var router = new HybridRouter();
+        var req = new KairoRequest("t1", "Put this into Japanese: see you tomorrow");
+        var priv = new PrivacyGuard().Assess(req.Prompt, strictLocalOnly: true);
+
+        var onAc = router.Decide(req, MakeHw(), priv, complexityScore: 0.3, intent: "translate_en_ja");
+        Assert.Equal("qwen3-4b-int4-dml", onAc.PrimaryModelId);
+        Assert.Null(HybridRouter.ModelWarning(req, "translate_en_ja", onAc.PrimaryModelId, onAc));
+        // The Smart model may not be installed: the warning goes by the model that answered.
+        Assert.NotNull(HybridRouter.ModelWarning(req, "translate_en_ja", "qwen2.5-1.5b-int4-dml", onAc));
+
+        var onBattery = router.Decide(req, MakeHw(ac: false), priv, complexityScore: 0.3, intent: "translate_en_ja");
+        Assert.Equal("qwen2.5-1.5b-int4-dml", onBattery.PrimaryModelId);
+        Assert.Contains("on battery", HybridRouter.ModelWarning(req, "translate_en_ja", onBattery.PrimaryModelId, onBattery));
+
+        var preset = req with { ActionPreset = "EN ↔ JA", Options = new RoutingOptions(SimulatedAvailableVramMb: 2000) };
+        var lowVram = router.Decide(preset, MakeHw(), priv, complexityScore: 0.3);
+        Assert.Contains("VRAM", HybridRouter.ModelWarning(preset, null, lowVram.PrimaryModelId, lowVram));
+
+        var chat = router.Decide(req, MakeHw(), priv, complexityScore: 0.3, intent: "general_chat");
+        Assert.Equal("qwen2.5-1.5b-int4-dml", chat.PrimaryModelId);
+        Assert.Null(HybridRouter.ModelWarning(req, "general_chat", chat.PrimaryModelId, chat));
+    }
+
+    [Fact]
+    public void History_IsEncryptedAndOldPlainHistoryIsConverted()
+    {
+        string dir = Directory.CreateTempSubdirectory("kairo-history-").FullName;
+        try
+        {
+            string plain = Path.Combine(dir, "history.json"), encrypted = Path.Combine(dir, "history.dat");
+            HistoryEntry Entry(string id, string prompt) => new(id, DateTimeOffset.UtcNow, prompt, "answer", "m", "p", 1.0);
+            File.WriteAllText(plain, JsonSerializer.Serialize(new[] { Entry("old", "a secret question") }));
+
+            var store = new UserSettingsStore(dir);
+            Assert.False(File.Exists(plain));
+            store.AppendHistory(Entry("new", "another secret question"));
+            Assert.Equal(["new", "old"], new UserSettingsStore(dir).LoadHistory().Select(h => h.Id));
+            Assert.DoesNotContain("secret", System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(encrypted)));
+
+            // A file this account cannot decrypt is set aside, not overwritten.
+            byte[] foreign = [1, 2, 3, 4];
+            File.WriteAllBytes(encrypted, foreign);
+            Assert.Empty(store.LoadHistory());
+            store.AppendHistory(Entry("after", "q"));
+            Assert.Single(store.LoadHistory());
+            Assert.Equal(foreign, File.ReadAllBytes(Directory.GetFiles(dir, "history.dat.unreadable-*").Single()));
+
+            // An unreadable old file stays where it is.
+            File.WriteAllText(plain, "{ not json");
+            Assert.Single(new UserSettingsStore(dir).LoadHistory());
+            Assert.True(File.Exists(plain));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void IntentExamples_DoNotContainTestPrompts()
+    {
+        string? root = AppContext.BaseDirectory;
+        while (root != null && !File.Exists(Path.Combine(root, "eval", "intent_prompts.json"))) root = Path.GetDirectoryName(root);
+        if (root == null) return; // tests copied away from the repository
+        using var sets = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "eval", "intent_prompts.json")));
+        var tested = sets.RootElement.EnumerateObject().Where(s => s.Value.ValueKind == JsonValueKind.Object)
+            .SelectMany(s => s.Value.EnumerateObject()).SelectMany(i => i.Value.EnumerateArray()).Select(p => p.GetString()!.Trim().ToLowerInvariant()).ToHashSet();
+        var examples = IntentClassifier.LoadExamples().SelectMany(e => e.Value).Select(p => p.Trim().ToLowerInvariant()).ToList();
+        Assert.True(tested.Count >= 120 && examples.Count >= 100);
+        Assert.Empty(examples.Where(tested.Contains));
     }
 
     [Fact]
@@ -289,13 +362,10 @@ public sealed class PrivacyAndRoutingTests
 
 public sealed class OnnxInferenceIntegrationTests
 {
-    [Fact]
+    [RequiresModelsFact("onnx/intent_router_int8.onnx")]
     public void OnnxHelpers_RunRealIntentInkAudioVisionInferenceAndVerifyCatalog()
     {
         string modelsRoot = ModelCatalog.ResolveModelsRoot();
-        if (!File.Exists(Path.Combine(modelsRoot, "manifest.json")) ||
-            !File.Exists(Path.Combine(modelsRoot, "onnx", "intent_router_fp32.onnx")))
-            return; // Skip cleanly on fresh CI checkouts where large ONNX weights aren't provisioned yet
 
         using var catalog = new ModelCatalog(modelsRoot);
         var helpers = new OnnxHelperEngine(catalog);

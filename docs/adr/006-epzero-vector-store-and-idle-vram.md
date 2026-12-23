@@ -24,3 +24,4 @@
 ## Consequences
 - **Positive:** Crash-safe durable WAL storage, native AVX2 HNSW + BM25 hybrid retrieval, instant exact-identifier + multilingual EN/JA recall, unified searchable memory across Docs & Meetings, and respectful GPU VRAM coexistence with games/creative apps on 6 GB laptops.
 - **Trade-off:** First prompt after an idle VRAM reclaim incurs a one-time DirectML model reload (~1.5–3.2 s depending on tier), which is far better than silently starving a foreground game or creative app of 3.4 GB of VRAM.
+- **Amendment (December 2026):** The first version reopened the store *without* its lock whenever another Kairo process held it. Two writers then overwrote each other's log and lost documents. Workers now hand the store over to each other and never open it unlocked (see [ARCHITECTURE.md](../ARCHITECTURE.md), section 5). Files with the same name in different folders are also kept apart now. Before, the last one indexed replaced the others.

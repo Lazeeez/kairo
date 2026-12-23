@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Kairo.Core;
@@ -8,17 +9,43 @@ namespace Kairo.Core;
 /// </summary>
 public sealed partial class PrivacyGuard
 {
+    // .NET's \b treats Japanese characters as word characters, so "番号は123456789018です" has no
+    // word boundary around the digits. These two edges only look at ASCII letters and digits.
+    private const string Start = "(?<![A-Za-z0-9_])";
+    private const string End = "(?![A-Za-z0-9_])";
+
     private static readonly (string Name, Regex Pattern, string Placeholder)[] Rules =
     [
-        ("US_SSN", new Regex(@"\b\d{3}-\d{2}-\d{4}\b", RegexOptions.Compiled), "[REDACTED_SSN]"),
-        ("JP_POSTAL", new Regex(@"〒\s?\d{3}-\d{4}", RegexOptions.Compiled), "[REDACTED_JP_POSTAL]"),
-        ("JP_MYNUMBER", new Regex(@"\b\d{4}[\s\-]?\d{4}[\s\-]?\d{4}\b", RegexOptions.Compiled), "[REDACTED_MYNUMBER]"),
-        ("CREDIT_CARD", new Regex(@"\b(?:\d[ -]*?){13,16}\b", RegexOptions.Compiled), "[REDACTED_CARD]"),
-        ("API_KEY", new Regex(@"\b(?:sk-[A-Za-z0-9_\-]{12,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{20,}|Bearer\s+[A-Za-z0-9\._\-]{16,})\b", RegexOptions.Compiled), "[REDACTED_SECRET]"),
-        ("EMAIL", new Regex(@"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b", RegexOptions.Compiled), "[REDACTED_EMAIL]"),
-        ("PHONE", new Regex(@"(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{2,4}\)?[\s\-]?)?\d{3,4}[\s\-]\d{4}\b", RegexOptions.Compiled), "[REDACTED_PHONE]"),
-        ("PRIVATE_KEY_HEADER", new Regex(@"-----BEGIN [A-Z ]+PRIVATE KEY-----", RegexOptions.Compiled), "[REDACTED_PRIVATE_KEY]")
+        ("PRIVATE_KEY_HEADER", Rule(@"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----|[\s\S]*)"), "[REDACTED_PRIVATE_KEY]"),
+        ("API_KEY", Rule(
+            Start + "(?:" +
+            @"sk-[A-Za-z0-9_\-]{12,}" +                                    // OpenAI, Anthropic
+            @"|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}" +                      // Stripe
+            @"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}" +   // GitHub
+            @"|glpat-[A-Za-z0-9_\-]{20,}" +                                 // GitLab
+            @"|xox[a-z]-[A-Za-z0-9\-]{10,}|xapp-[A-Za-z0-9\-]{10,}" +       // Slack
+            @"|(?:AKIA|ASIA)[0-9A-Z]{16}" +                                 // AWS access key ID
+            @"|AIza[0-9A-Za-z\-_]{20,}" +                                   // Google
+            @"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}" +
+            @"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+" + // JSON Web Token
+            @"|[Bb]earer\s+[A-Za-z0-9\._\-]{16,})"), "[REDACTED_SECRET]"),
+        // An AWS secret key is 40 characters with no prefix, so it is only recognisable by its label.
+        ("AWS_SECRET_KEY", Rule(@"(?i:secret[\s_\-]*(?:access)?[\s_\-]*key)[""'\s]*(?:[:=]|is\b|は)?[""'\s]*[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])"), "[REDACTED_SECRET]"),
+        ("EMAIL", Rule(@"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}" + End), "[REDACTED_EMAIL]"),
+        ("US_SSN", Rule(Start + @"\d{3}-\d{2}-\d{4}" + End), "[REDACTED_SSN]"),
+        ("JP_POSTAL", Rule(@"〒\s?\d{3}-?\d{4}"), "[REDACTED_JP_POSTAL]"),
+        ("JP_MYNUMBER", Rule(Start + @"\d{4}[\s\-]?\d{4}[\s\-]?\d{4}" + End), "[REDACTED_MYNUMBER]"),
+        ("CREDIT_CARD", Rule(Start + @"(?:\d[ -]*?){13,16}" + End), "[REDACTED_CARD]"),
+        // Japanese numbers written without separators: 090/080/070 mobiles, landlines, and +81 forms.
+        ("PHONE", Rule(@"(?<![\d.])(?:\+81[\s\-]?|0)(?:[5789]0[\s\-]?\d{4}[\s\-]?\d{4}|[1-9]\d{8})(?!\d)"), "[REDACTED_PHONE]"),
+        ("PHONE", Rule(@"(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{2,4}\)?[\s\-]?)?\d{3,4}[\s\-]\d{4}" + End), "[REDACTED_PHONE]")
     ];
+
+    // "2019-2023" has the shape of a phone number.
+    private static readonly Regex YearRange = Rule(@"^(?:19|20)\d{2}[\s\-](?:19|20)\d{2}$");
+
+    private static Regex Rule(string pattern) =>
+        new(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly string[] HighSensitivityKeywords =
     [
@@ -48,18 +75,22 @@ public sealed partial class PrivacyGuard
 
         foreach (var (name, regex, placeholder) in Rules)
         {
-            if (regex.IsMatch(sanitized))
-            {
-                if (name == "CREDIT_CARD" && !ContainsLikelyCardNumber(sanitized, regex))
-                    continue;
-                if (name == "JP_MYNUMBER" && !ContainsValidJpMyNumber(sanitized, regex))
-                    continue;
-                detected.Add(name);
-                sanitized = regex.Replace(sanitized, placeholder);
-            }
+            // Match on a copy with full-width characters (０９０－…) folded to ASCII. Folding keeps
+            // every character position, so each match can be cut from the original text.
+            string folded = FoldFullWidth(sanitized);
+            var matches = regex.Matches(folded).Where(m => name != "PHONE" || !YearRange.IsMatch(m.Value)).ToList();
+            if (matches.Count == 0) continue;
+            if (name == "CREDIT_CARD" && !ContainsLikelyCardNumber(matches)) continue;
+            if (name == "JP_MYNUMBER" && !ContainsValidJpMyNumber(matches)) continue;
+
+            if (!detected.Contains(name)) detected.Add(name);
+            var sb = new StringBuilder(sanitized);
+            foreach (Match m in Enumerable.Reverse(matches))
+                sb.Remove(m.Index, m.Length).Insert(m.Index, placeholder);
+            sanitized = sb.ToString();
         }
 
-        string lower = text.ToLowerInvariant();
+        string lower = FoldFullWidth(text).ToLowerInvariant();
         if (HighSensitivityKeywords.Any(k => lower.Contains(k, StringComparison.Ordinal)))
         {
             detected.Add("CONFIDENTIAL_MARKER");
@@ -107,6 +138,42 @@ public sealed partial class PrivacyGuard
     }
 
     /// <summary>
+    /// Tightens <paramref name="report"/> using text that travels with the prompt but is not part of
+    /// it: a custom system prompt (which a cloud model would receive) and earlier turns of the
+    /// thread. If either holds PII, secrets or a confidentiality marker, the request stays local.
+    /// </summary>
+    public PrivacyReport IncludeSurroundingText(PrivacyReport report, IEnumerable<string?> surroundingText)
+    {
+        var extra = Assess(string.Join("\n", surroundingText.Where(t => !string.IsNullOrWhiteSpace(t))), strictLocalOnly: false);
+        if (extra.Tier != SensitivityTier.SensitivePii) return report;
+
+        var found = extra.DetectedPatterns.Where(p => p != "PROMPT_INJECTION_GUARD").ToList();
+        return report with
+        {
+            Tier = SensitivityTier.SensitivePii,
+            DetectedPatterns = report.DetectedPatterns.Concat(found).Distinct().ToList(),
+            CloudPermitted = false,
+            Summary = $"Sensitive content in the instructions or earlier messages ({string.Join(", ", found)}) — cloud blocked; forced local on-device execution."
+        };
+    }
+
+    private static string FoldFullWidth(string text) =>
+        string.Create(text.Length, text, static (span, source) =>
+        {
+            for (int i = 0; i < span.Length; i++)
+            {
+                char c = source[i];
+                span[i] = c switch
+                {
+                    >= '\uFF01' and <= '\uFF5E' => (char)(c - 0xFEE0),
+                    '\u3000' => ' ',
+                    '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2212' => '-',
+                    _ => c
+                };
+            }
+        });
+
+    /// <summary>
     /// Validates Japan Individual Number (MyNumber) 12-digit check digit (JIS X / Ordinance #85).
     /// </summary>
     public static bool IsValidJpMyNumber(string digits12)
@@ -124,9 +191,9 @@ public sealed partial class PrivacyGuard
         return (digits12[11] - '0') == expected;
     }
 
-    private static bool ContainsValidJpMyNumber(string input, Regex regex)
+    private static bool ContainsValidJpMyNumber(IReadOnlyList<Match> matches)
     {
-        foreach (Match m in regex.Matches(input))
+        foreach (Match m in matches)
         {
             var digits = new string(m.Value.Where(char.IsDigit).ToArray());
             if (digits.Length == 12 && IsValidJpMyNumber(digits))
@@ -135,9 +202,9 @@ public sealed partial class PrivacyGuard
         return false;
     }
 
-    private static bool ContainsLikelyCardNumber(string input, Regex regex)
+    private static bool ContainsLikelyCardNumber(IReadOnlyList<Match> matches)
     {
-        foreach (Match m in regex.Matches(input))
+        foreach (Match m in matches)
         {
             var digits = new string(m.Value.Where(char.IsDigit).ToArray());
             if (digits.Length is >= 13 and <= 16 && PassesLuhn(digits))

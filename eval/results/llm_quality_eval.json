@@ -1,24 +1,37 @@
 {
   "summary": {
     "Fast": {
-      "overall_quality": 0.8237,
+      "model_id": "qwen2.5-1.5b-int4-dml",
+      "overall_quality": 0.7522,
       "by_category": {
         "Coding": 1.0,
-        "EN <-> JA": 0.53,
+        "EN <-> JA": 0.3393,
         "Summarization": 1.0
       },
-      "mean_tok_s": 83.53,
-      "mean_ttft_ms": 603.4
+      "mean_tok_s": 72.48,
+      "mean_ttft_ms": 670.8
     },
     "Smart": {
-      "overall_quality": 0.836,
+      "model_id": "qwen3-4b-int4-dml",
+      "overall_quality": 0.9643,
       "by_category": {
-        "Coding": 0.8333,
-        "EN <-> JA": 0.7293,
+        "Coding": 1.0,
+        "EN <-> JA": 0.9047,
         "Summarization": 1.0
       },
-      "mean_tok_s": 48.71,
-      "mean_ttft_ms": 672.7
+      "mean_tok_s": 41.65,
+      "mean_ttft_ms": 987.3
+    },
+    "Phi4": {
+      "model_id": "phi-4-mini-int4-dml",
+      "overall_quality": 0.8568,
+      "by_category": {
+        "Coding": 0.9167,
+        "EN <-> JA": 0.7847,
+        "Summarization": 0.875
+      },
+      "mean_tok_s": 49.69,
+      "mean_ttft_ms": 941.7
     }
   },
   "runs": {
@@ -29,10 +42,10 @@
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 596.99,
-        "tok_per_sec": 106.12,
-        "total_ms": 6729.25,
-        "sample": "Certainly! Below is a concise C# static method `SafeTruncate` that safely handles null and short strings by truncating the input string to the specified maximum"
+        "ttft_ms": 695.81,
+        "tok_per_sec": 92.15,
+        "total_ms": 6416.78,
+        "answer": "```csharp\nusing System;\n\npublic class SafeStringTruncator\n{\n    public static string SafeTruncate(string? input, int maxLength)\n    {\n        if (input == null || maxLength <= 0)\n            return null;\n        \n        // Truncate the string to the specified length\n        return input.Length > maxLength ? input.Substring(0, maxLength) : input;\n    }\n}\n```"
       },
       {
         "task_id": "code_csharp_deadlock",
@@ -40,10 +53,10 @@
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 589.16,
-        "tok_per_sec": 91.72,
-        "total_ms": 4628.63,
-        "sample": "Calling `.Result` on an `async Task` inside a WPF UI thread causes a deadlock because `Result` blocks the thread until the task completes, preventing any other "
+        "ttft_ms": 646.2,
+        "tok_per_sec": 100.82,
+        "total_ms": 6605.52,
+        "answer": "Calling `.Result` on an `async Task` inside a WPF UI thread can cause a deadlock because `Task.Result` blocks the UI thread until the task completes. To avoid this, use `async/await` with a `Task.WhenAll(tasks)` approach instead of `.Result`. This ensures that the UI remains responsive while waiting for all tasks to complete. Here's a concise explanation:\n\n- **Deadlock Explanation:** `Task.Result` blocks the UI thread indefinitely.\n- **Solution:** Use `Task.WhenAll(tasks)` which waits for all tasks to complete without blocking the UI thread.\n\nExample:\n```csharp\nvar result = await Task.WhenAll(tasks);\n```\n\nThis ensures the UI remains responsive while awaiting the completion of multiple asynchronous operations."
       },
       {
         "task_id": "code_python_dedup",
@@ -51,32 +64,32 @@
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 593.23,
-        "tok_per_sec": 101.18,
-        "total_ms": 4804.11,
-        "sample": "Certainly! Here's a concise Python function that removes duplicates while preserving the original order of items in a list:  ```python def dedup_preserve_order("
+        "ttft_ms": 632.27,
+        "tok_per_sec": 99.63,
+        "total_ms": 6596.34,
+        "answer": "```python\nfrom typing import List\n\ndef dedup_preserve_order(items: List) -> List:\n    seen = set()\n    result = []\n    for item in items:\n        if item not in seen:\n            seen.add(item)\n            result.append(item)\n    return result\n```\n\nThis function works by maintaining a set of seen elements. As we iterate through the list, we check whether an element has already been seen. If not, we add it to both the seen set and the result list. This ensures that only unique elements are added to the result list while preserving their original order. The overall complexity is O(n), making it efficient for large lists."
       },
       {
         "task_id": "trans_en_ja_1",
         "category": "EN <-> JA",
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
-        "quality_score": 0.59,
-        "ttft_ms": 592.88,
-        "tok_per_sec": 78.01,
-        "total_ms": 4176.67,
-        "sample": "Thank you for reviewing the architecture proposal. Let's sync tomorrow.   (Translation into polite business Japanese keigo)  敬意を込めて、建築提案を reviewed していただき、次日 に s"
+        "quality_score": 0.0,
+        "ttft_ms": 735.27,
+        "tok_per_sec": 47.51,
+        "total_ms": 5597.37,
+        "answer": "Thank you very much for reviewing our architectural proposal. We look forward to coordinating next week."
       },
       {
         "task_id": "trans_en_ja_2",
         "category": "EN <-> JA",
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
-        "quality_score": 0.0,
-        "ttft_ms": 674.55,
-        "tok_per_sec": 78.36,
-        "total_ms": 5127.47,
-        "sample": "We completed the GPU latency benchmark and reduced memory usage by 40%.   (Keigo translation)  This is a straightforward translation into natural business Japan"
+        "quality_score": 0.018,
+        "ttft_ms": 657,
+        "tok_per_sec": 43.45,
+        "total_ms": 5544.65,
+        "answer": "We completed the GPU latency benchmark and reduced memory usage by 40%."
       },
       {
         "task_id": "trans_ja_en_1",
@@ -84,10 +97,10 @@
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 590.8,
-        "tok_per_sec": 50.87,
-        "total_ms": 4693.11,
-        "sample": "On-device AI excels in balancing privacy protection and low latency, functioning offline as well.."
+        "ttft_ms": 672.27,
+        "tok_per_sec": 49.13,
+        "total_ms": 6447.67,
+        "answer": "On-device AI excels in balancing privacy protection with low latency, functioning offline as well."
       },
       {
         "task_id": "sum_arch",
@@ -95,10 +108,10 @@
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 596.69,
-        "tok_per_sec": 84.11,
-        "total_ms": 4380.59,
-        "sample": "- Locally running AI models on Windows with DirectML reduces latency and enhances privacy. - Quantizing ResNet-18 to INT8 halves disk size while maintaining fas"
+        "ttft_ms": 673.15,
+        "tok_per_sec": 69.38,
+        "total_ms": 5807.4,
+        "answer": "- Locally running AI models on Windows with DirectML reduces latency and enhances privacy.\n- Quantizing ResNet-18 to INT8 halves disk space usage while maintaining quick CPU fallback."
       },
       {
         "task_id": "sum_actions",
@@ -106,23 +119,113 @@
         "model_id": "qwen2.5-1.5b-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 593.12,
-        "tok_per_sec": 77.89,
-        "total_ms": 4653.86,
-        "sample": "- **Task:** Run the RTX DirectML benchmark - **Owner:** Kenji - **Deadline:** Friday  - **Task:** Finish the security review - **Owner:** Sara - **Deadline:** M"
+        "ttft_ms": 654.57,
+        "tok_per_sec": 77.81,
+        "total_ms": 5815.17,
+        "answer": "- **Task:** Run the RTX DirectML benchmark\n  - **Owner:** Kenji\n  - **Deadline:** Friday\n\n- **Task:** Finish the security review\n  - **Owner:** Sara\n  - **Deadline:** Monday"
       }
     ],
     "Smart": [
       {
         "task_id": "code_csharp_truncate",
         "category": "Coding",
-        "model_id": "phi-4-mini-int4-dml",
+        "model_id": "qwen3-4b-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 682.94,
-        "tok_per_sec": 53.03,
-        "total_ms": 7253.99,
-        "sample": "using System;  public static class StringHelper {     public static string SafeTruncate(string? input, int maxLength)     {         if (input == null)         {"
+        "ttft_ms": 1007.35,
+        "tok_per_sec": 45.47,
+        "total_ms": 10810.49,
+        "answer": "```csharp\npublic static class StringHelper\n{\n    public static string SafeTruncate(string? input, int maxLength)\n    {\n        if (input == null)\n            return string.Empty;\n\n        if (input.Length <= maxLength)\n            return input;\n\n        return input.Substring(0, maxLength);\n    }\n}\n```"
+      },
+      {
+        "task_id": "code_csharp_deadlock",
+        "category": "Coding",
+        "model_id": "qwen3-4b-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 1.0,
+        "ttft_ms": 963.18,
+        "tok_per_sec": 47.54,
+        "total_ms": 10656.43,
+        "answer": "Calling `.Result` on an `async Task` inside a WPF UI thread causes a deadlock because the UI thread is waiting for the asynchronous operation to complete, but the asynchronous operation is itself blocked by the UI thread.\n\nTo fix this, avoid using `.Result` in a UI thread. Instead, use `await` to asynchronously wait for the task without blocking the UI thread."
+      },
+      {
+        "task_id": "code_python_dedup",
+        "category": "Coding",
+        "model_id": "qwen3-4b-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 1.0,
+        "ttft_ms": 987.91,
+        "tok_per_sec": 44.1,
+        "total_ms": 10339.45,
+        "answer": "```python\ndef dedup_preserve_order(items):\n    seen = set()\n    result = []\n    for item in items:\n        if item not in seen:\n            seen.add(item)\n            result.append(item)\n    return result\n```"
+      },
+      {
+        "task_id": "trans_en_ja_1",
+        "category": "EN <-> JA",
+        "model_id": "qwen3-4b-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 0.994,
+        "ttft_ms": 960.61,
+        "tok_per_sec": 35.77,
+        "total_ms": 9713.98,
+        "answer": "ありがとうございます。アーキテクチャの提案をレビューしていただき、ありがとうございます。明日ぜひ同期させていただきます。"
+      },
+      {
+        "task_id": "trans_en_ja_2",
+        "category": "EN <-> JA",
+        "model_id": "qwen3-4b-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 0.72,
+        "ttft_ms": 1002.44,
+        "tok_per_sec": 38.7,
+        "total_ms": 9007.06,
+        "answer": "私たちはGPUのレイテンシーベンチマークを完了し、メモリ使用量を40％減少させました。"
+      },
+      {
+        "task_id": "trans_ja_en_1",
+        "category": "EN <-> JA",
+        "model_id": "qwen3-4b-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 1.0,
+        "ttft_ms": 1001.25,
+        "tok_per_sec": 33.64,
+        "total_ms": 9441.38,
+        "answer": "On-device AI excels at balancing privacy protection and low latency. It works even in offline environments."
+      },
+      {
+        "task_id": "sum_arch",
+        "category": "Summarization",
+        "model_id": "qwen3-4b-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 1.0,
+        "ttft_ms": 1013.87,
+        "tok_per_sec": 44.47,
+        "total_ms": 10149.04,
+        "answer": "- Running AI models locally on Windows with DirectML reduces latency and enhances privacy.  \n- Quantizing ResNet-18 to INT8 reduces disk space by 4x while maintaining fast CPU fallback.  \n- This approach ensures efficient model execution even when VRAM is busy."
+      },
+      {
+        "task_id": "sum_actions",
+        "category": "Summarization",
+        "model_id": "qwen3-4b-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 1.0,
+        "ttft_ms": 961.96,
+        "tok_per_sec": 43.53,
+        "total_ms": 9819.3,
+        "answer": "- [ ] Run the RTX DirectML benchmark  \n  **Owner:** Kenji  \n  **Deadline:** Friday  \n\n- [ ] Finish the security review  \n  **Owner:** Sara  \n  **Deadline:** Monday"
+      }
+    ],
+    "Phi4": [
+      {
+        "task_id": "code_csharp_truncate",
+        "category": "Coding",
+        "model_id": "phi-4-mini-int4-dml",
+        "provider": "DmlExecutionProvider",
+        "quality_score": 0.75,
+        "ttft_ms": 924.75,
+        "tok_per_sec": 57.85,
+        "total_ms": 14571.4,
+        "answer": "```csharp\npublic static string SafeTruncate(string? input, int maxLength)\n{\n    if (input == null || input.Length <= maxLength)\n        return input;\n\n    var truncated = new String(' ', maxLength);\n    Array.Copy(input.ToCharArray(), 0, truncated.ToCharArray(), 0, maxLength);\n\n    return truncated;\n}\n```\nThis `SafeTruncate` method checks first whether the provided `string?` parameter (`input`) is null or has already reached or exceeded the specified maximum length in terms of characters (`maxLength`). In either case where truncation would not be needed — returning the original data.\n\nIf truncation needs applying:\n- Create an empty placeholder string filled with spaces.\n- Copy elements into this space-filling string up to the desired number of characters remaining after trimming trailing whitespace (' ').\n\nThe returned value will always respect the requested maximum character count while avoiding exceptions due to negative index values resulting from attempting operations like array copying past end-of-string boundary markers. Trailing whitespaces (\" \") intentionally left untouched by ensuring sufficient room before initiating copy range selection within bounds limits imposed by target maximum allowable message size constraint specification. This strategy guarantees compatibility even under varying circumstances involving differing data types encountered through program execution flow control scenarios encaps"
       },
       {
         "task_id": "code_csharp_deadlock",
@@ -130,43 +233,43 @@
         "model_id": "phi-4-mini-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 679.19,
-        "tok_per_sec": 55.14,
-        "total_ms": 7938.12,
-        "sample": "Calling `.Result` on an `async Task` within a WPF UI thread can lead to deadlock because `.Result` forces the continuation of the task execution on the thread w"
+        "ttft_ms": 951.37,
+        "tok_per_sec": 56.99,
+        "total_ms": 13590.5,
+        "answer": "Calling `.Result` on an `async Task` within a WPF UI thread can lead to deadlocks because once awaited in a blocking call like `.Result`, execution returns control back to the caller — which often happens outside of the event loop that handles rendering events – thus preventing any pending window messages associated with updating the UI.\n\nTo avoid this issue while still avoiding returning task continuation tokens (`Task.ContinueWith`), defer updates to the visual tree by posting work requests through `Dispatcher.Invoke` method calls:\n\n```csharp\nawait myAsyncMethod().AsAsyncContinuable();\nmyAsyncMethod().AsAsyncContinuable().ContinueWith(t => Dispatcher.Invoke(() => { /* Update visual elements here */ }), System.Threading.Tasks.TaskScheduler.FromResult(Dispatcher.CurrentDispatcher));\n```\n\nThis way you ensure you're not blocking the message loop responsible for handling ongoing operations such as animations and repaints necessary for keeping the application responsive. Note however that excessively frequent invocations might degrade performance due to overheads involved in switching threads frequently. Balancing responsiveness needs versus frequency would be key depending upon specific scenarios faced."
       },
       {
         "task_id": "code_python_dedup",
         "category": "Coding",
         "model_id": "phi-4-mini-int4-dml",
         "provider": "DmlExecutionProvider",
-        "quality_score": 0.5,
-        "ttft_ms": 667.52,
-        "tok_per_sec": 48.54,
-        "total_ms": 6260.05,
-        "sample": "def dedup_preserve_order(items):     seen = set()     result = []     for item in items:         if item not in seen:             seen.add(item)             res"
+        "quality_score": 1.0,
+        "ttft_ms": 947.88,
+        "tok_per_sec": 57.66,
+        "total_ms": 14229.94,
+        "answer": "def dedup_preserve_order(items):\n    seen = set()\n    result = []\n    for item in items:\n        if item not in seen:\n            seen.add(item)\n            result.append(item)\n    return result\n\n# Example usage\nmy_list = [1, 2, 3, 2, 4, 5, 5]\nprint(dedup_preserve_order(my_list))\nIn this example:\n\n- We loop through each element of `items`.\n- For every iteration check whether an element has been encountered before by checking membership within our tracking data structure (`seen`).\n- If we haven't previously encountered the element then it's safe to add elements into our final list.\n- After iterating over all elements repeat the process ensuring clean execution and avoiding mutating state externally.\n\nThe returned value would be `[1, 2, 3, 4, 5]`. This method guarantees single instances per element appearing once consecutively removed altogether thereby returning clean data sets devoid of unwanted redundancies whilst guaranteeing original sequence integrity intact. Note however given data types involved e.g., strings or lists may exhibit varying behavior hence always ensure compatibility checks prior implementation especially involving mutable data types like dictionaries/lists nested deeply within one another. Additionally note handling large datasets might necessitate"
       },
       {
         "task_id": "trans_en_ja_1",
         "category": "EN <-> JA",
         "model_id": "phi-4-mini-int4-dml",
         "provider": "DmlExecutionProvider",
-        "quality_score": 0.637,
-        "ttft_ms": 660.11,
-        "tok_per_sec": 52.44,
-        "total_ms": 6976.7,
-        "sample": "ありがとうございます、建築案の提案を検討いただきました。明日、連絡させていただきます。  (Arigatou gozaimashita, kenbaku an no teian o kento itadakitara. Asu, renkaku sasete itadakimasu.).)"
+        "quality_score": 0.634,
+        "ttft_ms": 932.87,
+        "tok_per_sec": 50.69,
+        "total_ms": 10803.56,
+        "answer": "ありがとうございます、建築案の提案書をご検討いただきました。明日合わせてくださいね。\n\n(Arigatou gozaimasu, kenbaku an na ketsudan saito ga konkekitodaitimashita. Asayaka aegetemasu ne.)"
       },
       {
         "task_id": "trans_en_ja_2",
         "category": "EN <-> JA",
         "model_id": "phi-4-mini-int4-dml",
         "provider": "DmlExecutionProvider",
-        "quality_score": 0.551,
-        "ttft_ms": 663.03,
-        "tok_per_sec": 40.63,
-        "total_ms": 6354.77,
-        "sample": "GPUの遅延テストを完了し、メモリ使用量を40％削減しました。。"
+        "quality_score": 0.72,
+        "ttft_ms": 932.71,
+        "tok_per_sec": 38.68,
+        "total_ms": 10352.46,
+        "answer": "GPUの遅延テストを完了し、メモリ使用量を40％削減しました。"
       },
       {
         "task_id": "trans_ja_en_1",
@@ -174,21 +277,21 @@
         "model_id": "phi-4-mini-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 677.23,
-        "tok_per_sec": 37.95,
-        "total_ms": 5794.39,
-        "sample": "The on-device AI excels in balancing privacy protection and low latency and operates even in offline environments.."
+        "ttft_ms": 932.01,
+        "tok_per_sec": 34.88,
+        "total_ms": 10207.77,
+        "answer": "The device-based AI excels in data privacy protection while offering low latency performance and operates even offline."
       },
       {
         "task_id": "sum_arch",
         "category": "Summarization",
         "model_id": "phi-4-mini-int4-dml",
         "provider": "DmlExecutionProvider",
-        "quality_score": 1.0,
-        "ttft_ms": 685.18,
-        "tok_per_sec": 51.7,
-        "total_ms": 6384.22,
-        "sample": "- DirectML enables low-latency and private execution of AI models on Windows. - ResNet-18 quantization to INT8 reduces disk space by 4x and maintains CPU fallba"
+        "quality_score": 0.75,
+        "ttft_ms": 988.46,
+        "tok_per_sec": 53.07,
+        "total_ms": 11244.88,
+        "answer": "- DirectML enables low-latency execution of ML models in Windows by avoiding data transfer bottlenecks.\n- Int8 quantization reduces storage needs significantly without major accuracy loss compared to floating-point representations.\n- Keeping an int8-fallback option allows quick model switching back to float32 operations whenever GPU resources exceed demand.\n\n(Note that I ensured relevance to running machine learning tasks primarily focusing on improvements made through direct manipulation of computational settings.)"
       },
       {
         "task_id": "sum_actions",
@@ -196,10 +299,10 @@
         "model_id": "phi-4-mini-int4-dml",
         "provider": "DmlExecutionProvider",
         "quality_score": 1.0,
-        "ttft_ms": 666.54,
-        "tok_per_sec": 50.23,
-        "total_ms": 6152.72,
-        "sample": "- [ ] Kenji will run the RTX DirectML benchmark by Friday.   - Owner: Kenji   - Deadline: Friday  - [ ] Sara will finish the security review by Monday.   - Owne"
+        "ttft_ms": 923.2,
+        "tok_per_sec": 47.69,
+        "total_ms": 10569,
+        "answer": "- [ ] **Kenji's Task**:\n  - *Run the RTX DirectML Benchmark*\n  - Deadline: Friday\n\n- [ ] **Sara's Task**:\n  - *Finish Security Review*\n  - Deadline: Monday"
       }
     ]
   }

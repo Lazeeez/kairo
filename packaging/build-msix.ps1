@@ -14,11 +14,16 @@ $dotnet = if (Test-Path "$env:USERPROFILE\.dotnet\dotnet.exe") { "$env:USERPROFI
 Write-Host "Publishing Kairo.App and Kairo.Daemon (Release, win-x64)..."
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 & $dotnet publish (Join-Path $root "src\Kairo.App\Kairo.App.csproj") -c Release -r win-x64 --self-contained false -o $OutDir
+if ($LASTEXITCODE -ne 0) { throw "Publishing Kairo.App failed." }
 & $dotnet publish (Join-Path $root "src\Kairo.Daemon\Kairo.Daemon.csproj") -c Release -r win-x64 --self-contained false -o (Join-Path $OutDir "daemon")
+if ($LASTEXITCODE -ne 0) { throw "Publishing Kairo.Daemon failed." }
 Copy-Item (Join-Path $PSScriptRoot "Package.appxmanifest") -Destination (Join-Path $OutDir "AppxManifest.xml") -Force
-Copy-Item (Join-Path $root "models\manifest.json") -Destination (Join-Path $OutDir "manifest.json") -Force
-Copy-Item (Join-Path $root "models\manifest.sig") -Destination (Join-Path $OutDir "manifest.sig") -Force
-Copy-Item (Join-Path $root "models\manifest_pubkey.pem") -Destination (Join-Path $OutDir "manifest_pubkey.pem") -Force
+# Kairo looks for models\manifest.json next to, or above, its executable. The weights are not packaged.
+$modelsOut = Join-Path $OutDir "models"
+New-Item -ItemType Directory -Force -Path (Join-Path $modelsOut "onnx") | Out-Null
+foreach ($file in "manifest.json", "manifest.sig", "manifest_pubkey.pem", "onnx\labels.json", "onnx\vocab.json") {
+    Copy-Item (Join-Path $root "models\$file") -Destination (Join-Path $modelsOut $file) -Force
+}
 
 Write-Host "MSIX staging ready at $OutDir"
 Write-Host "To seal & sign on a machine with Windows SDK:"

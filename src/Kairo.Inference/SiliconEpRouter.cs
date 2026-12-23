@@ -93,6 +93,8 @@ public sealed class CpuFallbackProviderFactory : IExecutionProviderFactory
 /// <summary>
 /// Multi-silicon Execution Provider plugin router (QNN NPU -> OpenVINO NPU -> DirectML GPU -> CPU)
 /// matching hardware capabilities against manifest target_arch tags.
+/// NOT IN USE: no session is created through this class, and the project ships only the DirectML build
+/// of ONNX Runtime, so the NPU providers cannot load. Models run on DirectML or the CPU.
 /// </summary>
 public sealed class SiliconEpRouter
 {

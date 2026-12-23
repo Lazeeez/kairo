@@ -14,11 +14,15 @@ models/qwen2.5-1.5b-directml-int4/
 models/qwen3-4b-directml-int4/
 models/whisper/
 models/onnx/*.onnx
+models/onnx/_me5_tokenizer.json
 models/onnx/me5_vocab.json
 models/onnx/mbert_ner_vocab.txt
 models/onnx/vit_gpt2_vocab.json
 models/onnx/clip_visual_concepts.json
 models/signing_private.pem
+models/manifest_pubkey.local.pem
+models/*.bak
+models/*.staged
 *.part
 
 # Python

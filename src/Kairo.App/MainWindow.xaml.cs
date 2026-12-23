@@ -315,7 +315,12 @@ public partial class MainWindow : Window
         await _pipelineInitLock.WaitAsync();
         try
         {
-            _localPipeline ??= await Task.Run(() => new KairoPipeline());
+            if (_localPipeline == null)
+            {
+                _localPipeline = await Task.Run(() => new KairoPipeline());
+                _localPipeline.Rag.OnAutoReindexed += message =>
+                    Dispatcher.BeginInvoke(() => MetricsFooterText.Text = message);
+            }
             return _localPipeline;
         }
         finally { _pipelineInitLock.Release(); }
@@ -497,7 +502,9 @@ public partial class MainWindow : Window
         string kvTag = res.Metrics.KvCacheHit ? " · KV-Hit" : "";
         ModeBadgeText.Text = $"{(usedDaemon ? "Daemon" : "Local")} · {epLabel}{kvTag}";
         MetricsFooterText.Text =
-            $"{epLabel} · {res.Metrics.ModelId} · {res.Metrics.TokensPerSecond:F1} tok/s · TTFT {res.Metrics.TimeToFirstTokenMs:F0} ms{kvTag} · Total {res.Metrics.TotalLatencyMs:F0} ms";
+            $"{epLabel} · {res.Metrics.ModelId} · {res.Metrics.TokensPerSecond:F1} tok/s · TTFT {res.Metrics.TimeToFirstTokenMs:F0} ms{kvTag} · Total {res.Metrics.TotalLatencyMs:F0} ms" +
+            (res.RagNote == null ? "" : $" · {res.RagNote}");
+        if (res.ModelWarning != null) MetricsFooterText.Text = $"⚠ {res.ModelWarning} · {MetricsFooterText.Text}";
 
         if (res.Privacy.Tier == SensitivityTier.SensitivePii || res.Privacy.PromptInjectionFlagged)
         {
@@ -1010,21 +1017,24 @@ public partial class MainWindow : Window
 
     private void UpdateRagPill(LocalRagEngine rag)
     {
-        if (rag.IndexedChunkCount > 0)
+        try
+        {
+            int chunks = rag.IndexedChunkCount;
+            RagPill.Visibility = chunks > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (chunks > 0) RagPillText.Text = $"RAG: {rag.IndexedFiles.Count} doc(s) · {chunks} chunks";
+        }
+        catch (VectorStoreException ex)
         {
             RagPill.Visibility = Visibility.Visible;
-            RagPillText.Text = $"RAG: {rag.IndexedFiles.Count} doc(s) · {rag.IndexedChunkCount} chunks";
-        }
-        else
-        {
-            RagPill.Visibility = Visibility.Collapsed;
+            RagPillText.Text = $"RAG unavailable: {ex.Message}";
         }
     }
 
     private async void ClearRagPill_Click(object sender, RoutedEventArgs e)
     {
         var pipeline = await GetLocalPipelineAsync();
-        pipeline.Rag.Clear();
+        try { await Task.Run(pipeline.Rag.Clear); }
+        catch (VectorStoreException ex) { MetricsFooterText.Text = $"Could not clear the knowledge base: {ex.Message}"; }
         UpdateRagPill(pipeline.Rag);
     }
 

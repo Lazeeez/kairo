@@ -78,7 +78,7 @@ public sealed record RoutingOptions(
     string? CloudApiKey = null,
     string? CloudModelName = null,
     string PreferredProvider = "Auto", // Auto | DirectML | CPU_INT8 | CPU_FP32
-    string ModelTier = "Auto",         // Auto | Fast (Qwen2.5-1.5B) | Smart (Phi-4-mini)
+    string ModelTier = "Auto",         // Auto | Fast (Qwen2.5-1.5B) | Smart (Qwen3-4B) | Phi4 (Phi-4-mini)
     int? SimulatedBatteryPercent = null,
     bool? SimulatedOnAc = null,
     bool? SimulatedOffline = null,
@@ -157,7 +157,9 @@ public sealed record KairoResponse(
     DateTimeOffset CompletedAtUtc,
     IReadOnlyList<string>? VisualDescriptions = null,
     string? VisualCaption = null,
-    IReadOnlyList<string>? RagCitations = null);
+    IReadOnlyList<string>? RagCitations = null,
+    string? RagNote = null,
+    string? ModelWarning = null);
 
 public sealed class ModelManifest
 {

@@ -11,14 +11,18 @@ namespace Kairo.Inference;
 public sealed class WhisperAsrEngine : IDisposable
 {
     private readonly string _modelPath;
+    private readonly Action _ensureTrusted;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private WhisperFactory? _factory;
 
     public bool ModelExists => File.Exists(_modelPath);
     public bool IsLoaded => _factory != null;
 
-    public WhisperAsrEngine(string modelPath)
+    /// <param name="modelPath">Path of the GGML model file.</param>
+    /// <param name="ensureTrusted">Called before the file is loaded; throws to refuse.</param>
+    public WhisperAsrEngine(string modelPath, Action ensureTrusted)
     {
+        _ensureTrusted = ensureTrusted;
         _modelPath = modelPath;
     }
 
@@ -34,7 +38,11 @@ public sealed class WhisperAsrEngine : IDisposable
         try
         {
             var sw = Stopwatch.StartNew();
-            _factory ??= WhisperFactory.FromPath(_modelPath);
+            if (_factory == null)
+            {
+                _ensureTrusted();
+                _factory = WhisperFactory.FromPath(_modelPath);
+            }
 
             using var processor = _factory.CreateBuilder()
                 .WithLanguage(language)

@@ -21,6 +21,7 @@ public sealed class KairoPipeline : IDisposable
     private readonly OnnxNerPiiEngine _nerPii;
     private readonly ViTGpt2VlmEngine _vlmCaptioner;
     private readonly OnnxEmbeddingEngine _embedder;
+    private readonly IntentClassifier _intents;
     private readonly LocalRagEngine _rag;
     private readonly SiliconEpRouter _epRouter;
     private readonly CloudLlmClient _cloud;
@@ -38,6 +39,7 @@ public sealed class KairoPipeline : IDisposable
     public OnnxNerPiiEngine NerPii => _nerPii;
     public IVisionLanguageEngine VlmCaptioner => _vlmCaptioner;
     public OnnxEmbeddingEngine Embedder => _embedder;
+    public IntentClassifier Intents => _intents;
     public LocalRagEngine Rag => _rag;
     public SiliconEpRouter EpRouter => _epRouter;
     public HardwareProbeService Hardware => _hardware;
@@ -47,13 +49,15 @@ public sealed class KairoPipeline : IDisposable
     {
         _catalog = new ModelCatalog(modelsRoot);
         _helpers = new OnnxHelperEngine(_catalog);
-        _slm = new LocalSlmEngine(_catalog.ModelsRoot);
-        _whisper = new WhisperAsrEngine(Path.Combine(_catalog.ModelsRoot, "whisper", "ggml-base.bin"));
+        _slm = new LocalSlmEngine(_catalog.ModelsRoot, _catalog.EnsureTrusted);
+        _whisper = new WhisperAsrEngine(Path.Combine(_catalog.ModelsRoot, "whisper", "ggml-base.bin"),
+            () => _catalog.EnsureTrusted("whisper-base-multilingual"));
         _sileroVad = new SileroVadEngine(_catalog);
         _clipVision = new ClipVisionEngine(_catalog);
         _nerPii = new OnnxNerPiiEngine(_catalog);
         _vlmCaptioner = new ViTGpt2VlmEngine(_catalog);
         _embedder = new OnnxEmbeddingEngine(_catalog);
+        _intents = new IntentClassifier(_embedder);
         _rag = new LocalRagEngine(_embedder);
         _epRouter = new SiliconEpRouter();
         _cloud = new CloudLlmClient();
@@ -79,6 +83,12 @@ public sealed class KairoPipeline : IDisposable
         var (intent, intentConf, neuralSens, complexity, iMs, _) =
             _helpers.ClassifyIntentAndSensitivity(combinedText, preferDirectMl: false);
         helperMs += iMs;
+        // The small model is a weak judge of intent, so it decides only when nothing better can.
+        if (_intents.Classify(request.Prompt, request.ActionPreset) is { } better)
+        {
+            (intent, intentConf) = (better.Intent, better.Confidence);
+            helperMs += better.LatencyMs;
+        }
 
         string? inkGesture = null; double? inkConf = null;
         var visualDescriptions = new List<string>();
@@ -137,11 +147,13 @@ public sealed class KairoPipeline : IDisposable
 
         bool strictLocal = request.Options?.StrictLocalOnly ?? true;
         var privacy = _privacy.Assess(combinedText, neuralSens, strictLocal, untrustedExternal);
+        privacy = _privacy.IncludeSurroundingText(privacy,
+            [request.CustomSystemPrompt, .. (request.ConversationHistory ?? []).Select(t => t.Content)]);
 
         // Second-stage local ONNX Multilingual NER when cloud escalation is requested and regex found no PII
         if (!strictLocal && privacy.CloudPermitted && _nerPii.IsAvailable)
         {
-            var (nerEntities, nerMs) = _nerPii.DetectEntities(combinedText);
+            var (nerEntities, nerMs) = _nerPii.DetectEntities($"{combinedText}\n{request.CustomSystemPrompt}".Trim());
             helperMs += nerMs;
             if (nerEntities.Any(e => e.StartsWith("PER:", StringComparison.Ordinal) || e.StartsWith("LOC:", StringComparison.Ordinal)))
             {
@@ -162,6 +174,36 @@ public sealed class KairoPipeline : IDisposable
             KairoEventSource.Log.PrivacyBlocked(request.RequestId, privacy.Tier.ToString(), string.Join(",", privacy.DetectedPatterns));
         }
 
+        // Local document retrieval (Multilingual E5-Small ONNX + Epzero). It runs before routing because
+        // indexed documents never leave the device: a question they answer has to be answered locally.
+        IReadOnlyList<RagSearchHit> ragHits = [];
+        string? ragNote = null;
+        if (request.UseLocalRag && !string.IsNullOrWhiteSpace(request.Prompt))
+        {
+            try
+            {
+                if (_rag.IndexedChunkCount > 0)
+                {
+                    var (hits, ragMs) = _rag.Query(request.Prompt, topK: 3);
+                    ragHits = hits;
+                    helperMs += ragMs;
+                }
+            }
+            catch (VectorStoreException ex)
+            {
+                ragNote = $"Local documents were not searched: {ex.Message}";
+                _telemetry.RecordEvent("rag", ragNote);
+            }
+        }
+        if (ragHits.Count > 0 && privacy.CloudPermitted)
+        {
+            privacy = privacy with
+            {
+                CloudPermitted = false,
+                Summary = "Answer uses your local documents — kept on-device; documents are never sent to the cloud."
+            };
+        }
+
         // Pass warm CurrentlyLoadedModelId into HybridRouter for sticky-tier hysteresis
         var effectiveReq = request with
         {
@@ -170,21 +212,12 @@ public sealed class KairoPipeline : IDisposable
                 CurrentlyLoadedModelId = request.Options?.CurrentlyLoadedModelId ?? (_slm.IsLoaded ? _slm.LoadedModelId : null)
             }
         };
-        var routing = _router.Decide(effectiveReq, hw, privacy, complexity);
+        var routing = _router.Decide(effectiveReq, hw, privacy, complexity, intent);
 
         if ((request.Options?.SimulatedAvailableRamMb ?? hw.AvailableRamMb) < 2048)
         {
             int evicted = _catalog.EvictIdleSessions(1);
             if (evicted > 0) KairoEventSource.Log.SessionsEvicted(evicted, hw.AvailableRamMb);
-        }
-
-        // Local Document/Folder RAG retrieval (Multilingual E5-Small ONNX)
-        IReadOnlyList<RagSearchHit> ragHits = [];
-        if (request.UseLocalRag && _rag.IndexedChunkCount > 0 && !string.IsNullOrWhiteSpace(request.Prompt))
-        {
-            var (hits, ragMs) = _rag.Query(request.Prompt, topK: 3);
-            ragHits = hits;
-            helperMs += ragMs;
         }
 
         var (systemPrompt, userPrompt) = BuildLlmPrompts(
@@ -277,7 +310,9 @@ public sealed class KairoPipeline : IDisposable
             DateTimeOffset.UtcNow,
             visualDescriptions.Count > 0 ? visualDescriptions : null,
             visualCaption,
-            citations);
+            citations,
+            ragNote,
+            HybridRouter.ModelWarning(request, intent, modelId, routing));
 
         _telemetry.RecordInference(response, hw);
         return response;
@@ -301,7 +336,7 @@ public sealed class KairoPipeline : IDisposable
             return (res.Text, res.Provider, res.ModelId, res.TtftMs, res.GeneratedTokens, res.TokensPerSecond, res.KvCacheHit);
         }
 
-        string fallback = "Local SLM weights are not downloaded yet. Run `python python/setup_models.py` to download Qwen2.5-1.5B & Phi-4-mini.";
+        string fallback = "Local SLM weights are not downloaded yet. Run `Setup-Kairo.ps1` to download Qwen2.5-1.5B, Qwen3-4B and Phi-4-mini.";
         onToken?.Invoke(fallback);
         return (fallback, "OfflineFallback", "none", 1.0, fallback.Split(' ').Length, 0, false);
     }

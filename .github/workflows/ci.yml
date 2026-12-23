@@ -17,6 +17,9 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Install Epzero for the knowledge base tests
+        run: python -m pip install epzero numpy
+
       - name: Restore & Build Kairo Solution
         run: dotnet build Kairo.sln -c Release
 
@@ -42,6 +45,9 @@ jobs:
       - name: Export & Quantize Helper ONNX Models (CI Fast Check)
         run: |
           python -c "import python.setup_models as s; e1, v = s.build_intent_router(); e2 = s.build_ink_cnn(); e3 = s.build_audio_vad(); e4 = s.build_vision_resnet(); import json; (s.ONNX_DIR/'vocab.json').write_text(json.dumps(v)); (s.ONNX_DIR/'labels.json').write_text(json.dumps({'intents':s.INTENT_LABELS,'sensitivities':s.SENSITIVITY_LABELS,'ink_gestures':s.INK_LABELS,'audio_classes':s.AUDIO_LABELS,'max_seq_len':s.MAX_SEQ_LEN})); (s.MODELS_DIR/'manifest.json').write_text(json.dumps({'schema_version':'1.0.0','catalog_version':'ci','vocab_file':'onnx/vocab.json','labels_file':'onnx/labels.json','models':e1+e2+e3+e4}, indent=2))"
+
+      - name: Test the knowledge base worker with several processes
+        run: pytest python/test_epzero_worker.py python/test_manifest_signing.py -v
 
       - name: Run Pytest Quantization & Latency SLO Gates
         run: pytest python/test_regression.py -v

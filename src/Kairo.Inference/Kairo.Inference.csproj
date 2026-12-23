@@ -13,4 +13,11 @@
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="intent_examples.json" LogicalName="intent_examples.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Flows to every app that references this project. Without it, installed builds cannot start Epzero. -->
+    <None Include="..\..\python\epzero_worker.py" Link="python\epzero_worker.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

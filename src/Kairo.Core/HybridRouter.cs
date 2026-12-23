@@ -11,7 +11,8 @@ public sealed class HybridRouter
         KairoRequest request,
         HardwareSnapshot hardware,
         PrivacyReport privacy,
-        double complexityScore)
+        double complexityScore,
+        string? intent = null)
     {
         var opt = request.Options ?? new RoutingOptions();
 
@@ -39,9 +40,9 @@ public sealed class HybridRouter
         bool thermalSevere = liveGpuTempC >= 88.0;
         bool thermalWarm = liveGpuTempC >= 82.0;
 
-        // Pick Fast (Qwen2.5-1.5B) vs Smart (Phi-4-mini 3.8B) local SLM tier with live DXGI VRAM + thermal + sticky hysteresis
+        // Pick Fast (Qwen2.5-1.5B) vs Smart (Qwen3-4B) local SLM tier with live DXGI VRAM + thermal + sticky hysteresis
         string localSlmId = SelectLocalSlmTier(
-            request, opt, powerMode, liveFreeVramMb, liveGpuTempC, complexityScore,
+            request, opt, powerMode, liveFreeVramMb, liveGpuTempC, complexityScore, IsTranslation(request, intent),
             out string tierReason, out bool vramDowngraded, out bool thermalDowngraded);
         reasons.Add(tierReason);
         if (vramDowngraded)
@@ -208,8 +209,24 @@ public sealed class HybridRouter
             "No DirectML GPU adapter available");
     }
 
+    private static bool IsTranslation(KairoRequest request, string? intent) =>
+        intent == "translate_en_ja" ||
+        string.Equals(request.ActionPreset, "EN ↔ JA", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What the user should know when the Fast model answered what looks like a translation. It takes the model
+    /// that really answered: the Smart model may be missing, or too big for the memory left.
+    /// </summary>
+    public static string? ModelWarning(KairoRequest request, string? intent, string modelId, RoutingReceipt routing)
+    {
+        if (modelId != "qwen2.5-1.5b-int4-dml" || !IsTranslation(request, intent)) return null;
+        string why = routing.FallbackNote is { Length: > 0 } note ? $" ({note})"
+            : routing.PowerMode != PowerProfile.AcPerformance ? " (on battery)" : "";
+        return $"The Fast model answered this{why}. It is unreliable at translation and may reply in the wrong language: check any translation, or choose the Smart model.";
+    }
+
     private static string SelectLocalSlmTier(
-        KairoRequest request, RoutingOptions opt, PowerProfile power, double freeVramMb, double gpuTempC, double complexity,
+        KairoRequest request, RoutingOptions opt, PowerProfile power, double freeVramMb, double gpuTempC, double complexity, bool translation,
         out string reason, out bool vramDowngraded, out bool thermalDowngraded)
     {
         vramDowngraded = false;
@@ -268,7 +285,7 @@ public sealed class HybridRouter
 
         bool heavyTask = complexity >= 0.62 ||
                          string.Equals(request.ActionPreset, "Explain Code", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(request.ActionPreset, "EN ↔ JA", StringComparison.OrdinalIgnoreCase) ||
+                         translation ||
                          (request.Prompt?.Length ?? 0) > 220;
 
         if (heavyTask && gpuTempC >= 82.0)
@@ -280,7 +297,9 @@ public sealed class HybridRouter
 
         if (heavyTask && power == PowerProfile.AcPerformance && freeVramMb >= 3300)
         {
-            reason = $"Auto tier selected Smart (Qwen3-4B) for higher complexity ({complexity:F2}) on AC power ({freeVramMb:F0} MB free VRAM).";
+            reason = translation
+                ? $"Auto tier selected Smart (Qwen3-4B) for translation on AC power ({freeVramMb:F0} MB free VRAM)."
+                : $"Auto tier selected Smart (Qwen3-4B) for higher complexity ({complexity:F2}) on AC power ({freeVramMb:F0} MB free VRAM).";
             return "qwen3-4b-int4-dml";
         }
 
