@@ -1,4 +1,6 @@
 using System.IO.Pipes;
+using System.Runtime.Versioning;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 
@@ -8,11 +10,31 @@ namespace Kairo.Core;
 /// Lightweight Named Pipe JSON-RPC client for communicating with Kairo.Daemon (\\.\pipe\Kairo.AI.v1).
 /// Supports streaming token callbacks for instant UI responsiveness.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public sealed class KairoPipeClient
 {
-    // CurrentUserOnly makes Connect fail unless this Windows user owns the pipe, so prompts are never
-    // sent to a pipe that another account created under Kairo's name.
-    private const PipeOptions ClientOptions = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
+    /// <summary>
+    /// Connects, and fails unless this Windows user owns the pipe, so prompts are never sent to a pipe
+    /// that another account created under Kairo's name. PipeOptions.CurrentUserOnly is not used: when
+    /// Kairo runs as administrator it expects the Administrators group as the owner and rejects our own daemon.
+    /// </summary>
+    private async Task<NamedPipeClientStream> ConnectAsync(int timeoutMs, CancellationToken ct)
+    {
+        var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        try
+        {
+            await pipe.ConnectAsync(timeoutMs, ct);
+            using var me = WindowsIdentity.GetCurrent();
+            if (!Equals(pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)), me.User))
+                throw new UnauthorizedAccessException("The Kairo pipe belongs to another Windows account, so nothing was sent.");
+            return pipe;
+        }
+        catch
+        {
+            await pipe.DisposeAsync();
+            throw;
+        }
+    }
 
     public string PipeName { get; }
 
@@ -39,8 +61,7 @@ public sealed class KairoPipeClient
         int connectTimeoutMs = 600,
         CancellationToken ct = default)
     {
-        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, ClientOptions);
-        await pipe.ConnectAsync(connectTimeoutMs, ct);
+        using var pipe = await ConnectAsync(connectTimeoutMs, ct);
 
         using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
         using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
@@ -96,8 +117,7 @@ public sealed class KairoPipeClient
 
     public async Task<IpcReply?> SendSingleAsync(IpcEnvelope envelope, int connectTimeoutMs = 600, CancellationToken ct = default)
     {
-        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, ClientOptions);
-        await pipe.ConnectAsync(connectTimeoutMs, ct);
+        using var pipe = await ConnectAsync(connectTimeoutMs, ct);
 
         using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
         using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
