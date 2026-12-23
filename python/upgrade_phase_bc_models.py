@@ -17,7 +17,7 @@ import numpy as np
 import onnxruntime as ort
 import requests
 
-from manifest_signing import sign_manifest
+from manifest_signing import load_manifest, save_manifest, sign_manifest
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT_DIR / "models"
@@ -88,8 +88,7 @@ def main():
     print(f"  ViT-GPT2 smoke OK: enc={enc_out.shape}, dec={dec_out.shape}", flush=True)
 
     # Update manifest.json with new models + multi-silicon target_arch tags
-    manifest_path = MODELS_DIR / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = load_manifest(MODELS_DIR)
     new_ids = {"mbert-ner-uint8", "vit-gpt2-encoder-q8", "vit-gpt2-decoder-q8"}
     models = [m for m in manifest["models"] if m["id"] not in new_ids]
 
@@ -147,7 +146,7 @@ def main():
 
     manifest["catalog_version"] = "2.0.0"
     manifest["models"] = models
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    save_manifest(MODELS_DIR, manifest)
     sign_manifest(MODELS_DIR)
     print(f"\nManifest v2.0.0 ready ({len(models)} models) and ECDSA P-256 signed.")
 

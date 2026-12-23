@@ -14,9 +14,11 @@ import numpy as np
 import onnxruntime as ort
 import pytest
 
+from manifest_signing import active_manifest
+
 ROOT_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT_DIR / "models"
-MANIFEST_PATH = MODELS_DIR / "manifest.json"
+MANIFEST_PATH = active_manifest(MODELS_DIR)
 
 
 def sha256_file(path: Path) -> str:
@@ -29,7 +31,7 @@ def sha256_file(path: Path) -> str:
 
 @pytest.fixture(scope="module")
 def manifest():
-    assert MANIFEST_PATH.exists(), "models/manifest.json missing — run python/setup_models.py"
+    assert MANIFEST_PATH.exists(), f"{MANIFEST_PATH} missing — run python/setup_models.py"
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 

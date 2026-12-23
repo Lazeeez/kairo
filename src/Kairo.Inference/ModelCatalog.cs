@@ -7,9 +7,11 @@ using Microsoft.ML.OnnxRuntime;
 namespace Kairo.Inference;
 
 /// <summary>
-/// Manages versioned ONNX/GenAI/Whisper models from manifest.json and caches ONNX
+/// Manages versioned ONNX/GenAI/Whisper models from the model catalog and caches ONNX
 /// InferenceSessions with LRU eviction. Every model passes <see cref="EnsureTrusted"/> before it is
 /// loaded: the manifest must be signed by a trusted key and the files must match its SHA-256 hashes.
+/// Setup trains the small models, so their hashes differ on every PC. It lists them in
+/// manifest.local.json, which is used instead of the published manifest.json when it exists.
 /// </summary>
 public sealed class ModelCatalog : IDisposable
 {
@@ -44,20 +46,29 @@ public sealed class ModelCatalog : IDisposable
         }
 
         ModelsRoot = ResolveModelsRoot(modelsRoot);
-        string manifestPath = Path.Combine(ModelsRoot, "manifest.json");
+        string manifestPath = ActiveManifest(ModelsRoot);
         if (!File.Exists(manifestPath))
             throw new FileNotFoundException($"Model manifest not found at {manifestPath}. {InstallHint}");
 
         // Verify and parse the same bytes, so the file cannot change between the two steps.
         byte[] manifestBytes = File.ReadAllBytes(manifestPath);
         Manifest = JsonSerializer.Deserialize<ModelManifest>(manifestBytes.AsSpan(HasUtf8Bom(manifestBytes) ? 3 : 0))
-                   ?? throw new InvalidOperationException("Failed to deserialize models/manifest.json.");
+                   ?? throw new InvalidOperationException($"Failed to deserialize {manifestPath}.");
 
-        string sigPath = Path.Combine(ModelsRoot, "manifest.sig");
+        string sigPath = SignatureOf(manifestPath);
         (Trust, TrustDetail) = ModelTrust.Evaluate(
             manifestBytes, File.Exists(sigPath) ? File.ReadAllText(sigPath) : null, trustedKeysDirectory, allowUnsigned);
         KairoEventSource.Log.ManifestSignatureChecked(Trust is ManifestTrust.ReleaseKey or ManifestTrust.LocalKey, TrustDetail);
     }
+
+    /// <summary>The catalog built on this PC if there is one, else the published one.</summary>
+    public static string ActiveManifest(string modelsRoot)
+    {
+        string local = Path.Combine(modelsRoot, "manifest.local.json");
+        return File.Exists(local) ? local : Path.Combine(modelsRoot, "manifest.json");
+    }
+
+    private static string SignatureOf(string manifestPath) => Path.ChangeExtension(manifestPath, ".sig");
 
     private static bool HasUtf8Bom(byte[] b) => b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF;
 
@@ -293,7 +304,7 @@ public sealed class ModelCatalog : IDisposable
         (Trust is ManifestTrust.ReleaseKey or ManifestTrust.LocalKey, TrustDetail);
 
     /// <summary>
-    /// Replaces manifest.json and its signature together, keeping .bak copies for rollback. The new
+    /// Replaces the active manifest and its signature together, keeping .bak copies for rollback. The new
     /// pair takes effect the next time a catalog is opened, which is also when it is verified.
     /// </summary>
     public static void StageAndPromoteManifest(string modelsRoot, string newManifestJson, string? newSignatureBase64 = null)
@@ -304,8 +315,8 @@ public sealed class ModelCatalog : IDisposable
         if (parsed.Models.Count == 0)
             throw new InvalidDataException("Staged manifest contains zero models.");
 
-        string active = Path.Combine(modelsRoot, "manifest.json");
-        string signature = Path.Combine(modelsRoot, "manifest.sig");
+        string active = ActiveManifest(modelsRoot);
+        string signature = SignatureOf(active);
         File.WriteAllText(active + ".staged", newManifestJson);
         if (newSignatureBase64 != null) File.WriteAllText(signature + ".staged", newSignatureBase64);
 
@@ -323,8 +334,8 @@ public sealed class ModelCatalog : IDisposable
 
     public static bool RollbackManifest(string modelsRoot)
     {
-        string active = Path.Combine(modelsRoot, "manifest.json");
-        string signature = Path.Combine(modelsRoot, "manifest.sig");
+        string active = ActiveManifest(modelsRoot);
+        string signature = SignatureOf(active);
         if (!File.Exists(active + ".bak")) return false;
         if (File.Exists(signature + ".bak")) File.Copy(signature + ".bak", signature, overwrite: true);
         File.Copy(active + ".bak", active, overwrite: true);

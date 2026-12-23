@@ -51,11 +51,11 @@ public static class ModelTrust
     private static (ManifestTrust, string) CheckSignature(byte[] manifest, string? signatureBase64, string keysDirectory)
     {
         if (string.IsNullOrWhiteSpace(signatureBase64))
-            return (ManifestTrust.Untrusted, "The model manifest is not signed (manifest.sig is missing).");
+            return (ManifestTrust.Untrusted, "The model manifest is not signed (its .sig file is missing).");
 
         byte[] signature;
         try { signature = Convert.FromBase64String(signatureBase64.Trim()); }
-        catch (FormatException) { return (ManifestTrust.Untrusted, "manifest.sig is not valid Base64."); }
+        catch (FormatException) { return (ManifestTrust.Untrusted, "The manifest signature is not valid Base64."); }
 
         byte[] canonical = Canonicalize(manifest);
         if (Verifies(ReleasePublicKeyPem, canonical, signature))

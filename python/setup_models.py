@@ -10,7 +10,7 @@ Sets up all local on-device AI models used by Kairo:
        - audio_vad_cnn (40x48 log-mel voice activity & acoustic detector)
        - vision_resnet18 (Pretrained ImageNet ResNet-18 for screen/camera scene tagging & DirectML profiling)
 
-Generates models/manifest.json with SHA-256 checksums, sizes, versions, and SLO budgets.
+Generates models/manifest.local.json with SHA-256 checksums, sizes, versions, and SLO budgets.
 """
 
 from __future__ import annotations
@@ -673,6 +673,8 @@ def download_foundation_models() -> List[Dict]:
 
 
 def main():
+    from manifest_signing import save_manifest  # here, because CI imports this file as python.setup_models
+
     t0 = time.perf_counter()
     intent_entries, vocab = build_intent_router()
     ink_entries = build_ink_cnn()
@@ -710,8 +712,7 @@ def main():
         "labels_sha256": sha256_file(labels_path),
         "models": all_models,
     }
-    manifest_path = MODELS_DIR / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    manifest_path = save_manifest(MODELS_DIR, manifest)
     print(f"\nKairo model catalog ready ({len(all_models)} models) in {time.perf_counter()-t0:.1f}s -> {manifest_path}")
 
 

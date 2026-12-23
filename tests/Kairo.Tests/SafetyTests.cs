@@ -216,13 +216,35 @@ public sealed class ModelTrustTests
     public void CommittedManifestIsSignedByThePinnedReleaseKey(string newline)
     {
         string root = ModelCatalog.ResolveModelsRoot();
-        // A locally rebuilt catalog replaces these files, so only the committed pair can be checked.
         string json = File.ReadAllText(Path.Combine(root, "manifest.json")).ReplaceLineEndings(newline);
         string sig = File.ReadAllText(Path.Combine(root, "manifest.sig"));
         var (trust, detail) = ModelTrust.Evaluate(Encoding.UTF8.GetBytes(json), sig, _keys, allowUnsigned: false);
-        Assert.True(trust == ManifestTrust.ReleaseKey || File.Exists(Path.Combine(root, "manifest_pubkey.local.pem")), detail);
+        Assert.True(trust == ManifestTrust.ReleaseKey, detail);
         Assert.Equal(ModelTrust.ReleasePublicKeyPem.ReplaceLineEndings("\n").Trim(),
             File.ReadAllText(Path.Combine(root, "manifest_pubkey.pem")).ReplaceLineEndings("\n").Trim());
+    }
+
+    [Fact]
+    public void CatalogBuiltOnThisPcIsUsedInsteadOfThePublishedOneAndStillNeedsATrustedKey()
+    {
+        WriteCatalog();
+        foreach (string ext in new[] { ".json", ".sig" })
+            File.Move(Path.Combine(_models, "manifest" + ext), Path.Combine(_models, "manifest.local" + ext));
+        File.WriteAllText(Path.Combine(_models, "manifest.json"), """{"catalog_version":"published","models":[]}""");
+        using (var untrusted = Open())
+        {
+            Assert.Equal("test", untrusted.Manifest.CatalogVersion);
+            Assert.Throws<ModelTrustException>(() => untrusted.EnsureTrusted("m"));
+        }
+        TrustKey();
+        using (var trusted = Open())
+        {
+            Assert.Equal(ManifestTrust.LocalKey, trusted.Trust);
+            trusted.EnsureTrusted("m");
+        }
+        File.AppendAllText(Path.Combine(_models, "manifest.local.json"), " ");
+        using var changed = Open();
+        Assert.Throws<ModelTrustException>(() => changed.EnsureTrusted("m"));
     }
 
     [Fact]

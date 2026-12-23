@@ -16,7 +16,9 @@ if (-not (Test-Path $appExe)) {
 
 # The models are too large for git, so a fresh copy has only the list of them.
 $models = Join-Path $root "models"
-$missing = @((Get-Content (Join-Path $models "manifest.json") -Raw | ConvertFrom-Json).models |
+$catalog = Join-Path $models "manifest.local.json"   # written by setup on this PC
+if (-not (Test-Path $catalog)) { $catalog = Join-Path $models "manifest.json" }
+$missing = @((Get-Content $catalog -Raw | ConvertFrom-Json).models |
     Where-Object { -not (Test-Path (Join-Path $models $_.file)) })
 if ($missing.Count -gt 0) {
     Write-Host "$($missing.Count) model files are missing, so Kairo cannot answer yet. Run .\Setup-Kairo.ps1 first." -ForegroundColor Yellow

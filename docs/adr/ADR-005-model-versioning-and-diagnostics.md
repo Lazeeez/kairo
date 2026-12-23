@@ -13,7 +13,10 @@ Shipping ML models alongside client software creates supply-chain and field-supp
 
 ## Trade-offs
 - **Pros:** Reproducible model/code pairing, fast triage of GPU driver or RAM-pressure issues after deployment, zero PII leakage in support tickets.
-- **Cons:** Updating any model requires regenerating `manifest.json` via `python/setup_models.py` and re-running the regression suite.
+- **Cons:** Updating any model requires regenerating the catalog via `python/setup_models.py` and re-running the regression suite.
 
 ## Amendment (December 2026)
 Verification used to run only on demand, and the public key was read from the same folder as the models, so replacing the folder defeated it. Now every model is checked before it is loaded, the release key is compiled into Kairo, and catalogs built on your own PC need a one-time `kairo trust-key`. The signature covers the manifest with CRLF line endings, so it also verifies on checkouts that use LF.
+
+
+Setup trains the four small helper models, so their hashes differ on every PC. It used to overwrite the tracked `manifest.json` and `manifest.sig`, which left every installation with changed files in Git. It now writes `models/manifest.local.json` and `models/manifest.local.sig`, which Git ignores. Kairo uses them instead of the published pair when they exist, under the same signature and hash checks.

@@ -21,6 +21,8 @@ models/onnx/vit_gpt2_vocab.json
 models/onnx/clip_visual_concepts.json
 models/signing_private.pem
 models/manifest_pubkey.local.pem
+models/manifest.local.json
+models/manifest.local.sig
 models/*.bak
 models/*.staged
 *.part

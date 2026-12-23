@@ -1,8 +1,11 @@
-"""Signs models/manifest.json (ECDSA P-256) so Kairo accepts the catalog.
+"""Reads, writes and signs the model catalog (ECDSA P-256) so Kairo accepts it.
+
+models/manifest.json is the published catalog and is tracked by Git. The small helper models are
+trained during setup and differ on every PC, so setup writes its catalog to models/manifest.local.json,
+which Git ignores and Kairo prefers. Only the holder of the release key changes the published one.
 
 Kairo checks the signature against the release key compiled into the app, or against keys the user
-trusted on this PC. Only the holder of the release key can produce the former. Anyone who rebuilds
-the models locally signs with their own key, stored in models/signing_private.pem, and then runs
+trusted on this PC. Anyone who builds the models locally signs with their own key, stored in models/signing_private.pem, and then runs
 `kairo trust-key models/manifest_pubkey.local.pem` once.
 """
 from __future__ import annotations
@@ -13,6 +16,9 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+
+PUBLISHED = "manifest.json"
+LOCAL = "manifest.local.json"
 
 
 # Hashes of the third-party files in the official catalog. Setup downloads them from repositories
@@ -55,9 +61,37 @@ def _public_pem(key: ec.EllipticCurvePublicKey) -> bytes:
     return key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
 
 
+def _holds_release_key(models_dir: Path) -> bool:
+    private_path = models_dir / "signing_private.pem"
+    if not private_path.exists():
+        return False
+    key = serialization.load_pem_private_key(private_path.read_bytes(), password=None)
+    release = serialization.load_pem_public_key((models_dir / "manifest_pubkey.pem").read_bytes())
+    return _public_pem(key.public_key()) == _public_pem(release)
+
+
+def active_manifest(models_dir: Path) -> Path:
+    """The catalog Kairo uses: the one built on this PC if there is one, else the published one."""
+    local = models_dir / LOCAL
+    return local if local.exists() else models_dir / PUBLISHED
+
+
+def load_manifest(models_dir: Path) -> dict:
+    return json.loads(active_manifest(models_dir).read_text(encoding="utf-8"))
+
+
+def save_manifest(models_dir: Path, manifest: dict) -> Path:
+    path = models_dir / (PUBLISHED if _holds_release_key(models_dir) else LOCAL)
+    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return path
+
+
 def sign_manifest(models_dir: Path) -> bool:
-    """Sign the manifest. Returns True when it was signed with the release key."""
-    manifest_bytes = (models_dir / "manifest.json").read_bytes()
+    """Sign the catalog. Returns True when it was signed with the release key."""
+    official = _holds_release_key(models_dir)
+    manifest_path = models_dir / (PUBLISHED if official else LOCAL)
+    source = manifest_path if manifest_path.exists() else models_dir / PUBLISHED
+    manifest_bytes = source.read_bytes()
     check_pretrained(json.loads(manifest_bytes))
     private_path = models_dir / "signing_private.pem"
     local_public_path = models_dir / "manifest_pubkey.local.pem"
@@ -73,17 +107,20 @@ def sign_manifest(models_dir: Path) -> bool:
         raise TypeError(f"{private_path} is not an elliptic-curve key")
 
     signature = key.sign(canonical_bytes(manifest_bytes), ec.ECDSA(hashes.SHA256()))
-    (models_dir / "manifest.sig").write_text(base64.b64encode(signature).decode("ascii"), encoding="ascii")
+    if source != manifest_path:
+        manifest_path.write_bytes(manifest_bytes)
+    manifest_path.with_suffix(".sig").write_text(base64.b64encode(signature).decode("ascii"), encoding="ascii")
 
     # manifest_pubkey.pem is the release key and is never replaced here. Overwriting it used to make
     # any locally signed catalog look like an official one.
-    release = serialization.load_pem_public_key((models_dir / "manifest_pubkey.pem").read_bytes())
-    if _public_pem(key.public_key()) == _public_pem(release):
-        local_public_path.unlink(missing_ok=True)
+    if official:
+        # Kairo prefers a local catalog, so a leftover one would hide what was just signed.
+        for leftover in (local_public_path, models_dir / LOCAL, (models_dir / LOCAL).with_suffix(".sig")):
+            leftover.unlink(missing_ok=True)
         print("  Signed manifest.json with the Kairo release key.")
         return True
     local_public_path.write_bytes(_public_pem(key.public_key()))
-    print(f"  Signed manifest.json with your local key. Trust it once with: kairo trust-key models/{local_public_path.name}")
+    print(f"  Signed {manifest_path.name} with your local key. Trust it once with: kairo trust-key models/{local_public_path.name}")
     return False
 
 

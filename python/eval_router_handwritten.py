@@ -1,6 +1,6 @@
 """Checks the small trained intent classifier on hand-written prompts it was not generated from.
 
-The accuracy stored in models/manifest.json comes from the same sentence templates the router was
+The accuracy stored in the model catalog comes from the same sentence templates the router was
 trained on, so it says little about real use. This small set (5 prompts per intent, written without
 looking at model output) is a sanity check, not a benchmark. Kairo now uses this model's intent only when the example-based
 router cannot run; `kairo eval-intents` compares the two.
@@ -16,13 +16,15 @@ from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 
+from manifest_signing import load_manifest
+
 MODELS = Path(__file__).resolve().parents[1] / "models"
 
 PROMPTS = json.loads((MODELS.parent / "eval" / "intent_prompts.json").read_text(encoding="utf-8"))["first"]
 
 
 def main() -> None:
-    manifest = json.loads((MODELS / "manifest.json").read_text(encoding="utf-8"))
+    manifest = load_manifest(MODELS)
     vocab = json.loads((MODELS / manifest["vocab_file"]).read_text(encoding="utf-8"))
     labels = json.loads((MODELS / manifest["labels_file"]).read_text(encoding="utf-8"))
     session = ort.InferenceSession(str(MODELS / "onnx" / "intent_router_int8.onnx"), providers=["CPUExecutionProvider"])

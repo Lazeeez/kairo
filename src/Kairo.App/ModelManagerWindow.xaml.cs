@@ -60,8 +60,8 @@ public partial class ModelManagerWindow : Window
     {
         bool ok = ModelCatalog.RollbackManifest(_catalog.ModelsRoot);
         FooterMsg.Text = ok
-            ? "Rolled back manifest.json to previous .bak snapshot."
-            : "No previous manifest.json.bak snapshot available yet.";
+            ? "Rolled back to the previous model list."
+            : "There is no previous model list to go back to.";
         if (ok) LoadCatalog(verifyHashes: false);
     }
 

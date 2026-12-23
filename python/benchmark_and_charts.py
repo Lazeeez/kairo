@@ -24,6 +24,8 @@ import numpy as np
 import onnxruntime as ort
 import psutil
 
+from manifest_signing import load_manifest
+
 ROOT_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT_DIR / "models"
 RESULTS_DIR = ROOT_DIR / "eval" / "results"
@@ -33,7 +35,7 @@ ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def run_python_cpu_profile() -> List[Dict]:
-    manifest = json.loads((MODELS_DIR / "manifest.json").read_text(encoding="utf-8"))
+    manifest = load_manifest(MODELS_DIR)
     proc = psutil.Process(os.getpid())
     rows: List[Dict] = []
 

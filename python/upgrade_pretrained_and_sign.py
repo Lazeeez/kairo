@@ -21,7 +21,7 @@ import numpy as np
 import onnxruntime as ort
 import requests
 
-from manifest_signing import sign_manifest
+from manifest_signing import load_manifest, save_manifest, sign_manifest
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT_DIR / "models"
@@ -216,8 +216,7 @@ def main():
     print("  CLIP Vision outputs:", [(o.name, o.shape, o.type) for o in s_clip.get_outputs()])
 
     # Update manifest.json with both pretrained models
-    manifest_path = MODELS_DIR / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = load_manifest(MODELS_DIR)
     models = [m for m in manifest["models"] if m["id"] not in ("silero-vad-v5", "clip-vit-b32-vision-int8")]
     models.extend([
         {
@@ -251,7 +250,7 @@ def main():
     ])
     manifest["catalog_version"] = "1.2.0"
     manifest["models"] = models
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    save_manifest(MODELS_DIR, manifest)
 
     # Cryptographically sign manifest.json using ECDSA P-256
     sign_manifest(MODELS_DIR)

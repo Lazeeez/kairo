@@ -1,8 +1,7 @@
 """
 Downloads Qwen3-4B INT4 DirectML ONNX (`imsufan/Qwen3-4B-DML-ONNX`, zero If/Loop nodes,
 3.05 GB weights, full DirectML Graph Capture support), verifies ONNX graph safety,
-registers `qwen3-4b-int4-dml` in `models/manifest.json` (catalog v4.1.0), and re-signs
-`models/manifest.sig` with ECDSA P-256.
+registers `qwen3-4b-int4-dml` in the model catalog (v4.1.0), and signs it again with ECDSA P-256.
 """
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from manifest_signing import sign_manifest
+from manifest_signing import load_manifest, save_manifest, sign_manifest
 
 
 REPO = "imsufan/Qwen3-4B-DML-ONNX"
@@ -127,8 +126,7 @@ def main() -> None:
     data_sha = sha256_file(data_path)
     total_bytes = onnx_path.stat().st_size + data_path.stat().st_size
 
-    manifest_path = models_dir / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = load_manifest(models_dir)
     manifest["catalog_version"] = "4.1.0"
     manifest["generated_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -152,9 +150,9 @@ def main() -> None:
     models_list = [x for x in manifest["models"] if x.get("id") != "qwen3-4b-int4-dml"]
     models_list.insert(0, entry)
     manifest["models"] = models_list
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    manifest_path = save_manifest(models_dir, manifest)
     sign_manifest(models_dir)
-    print(f"Registered qwen3-4b-int4-dml ({total_bytes / 1e9:.2f} GB) in manifest.json (total {len(models_list)} models).")
+    print(f"Registered qwen3-4b-int4-dml ({total_bytes / 1e9:.2f} GB) in {manifest_path.name} (total {len(models_list)} models).")
 
 
 if __name__ == "__main__":
