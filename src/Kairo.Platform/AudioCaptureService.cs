@@ -38,18 +38,19 @@ public sealed class AudioCaptureService : IDisposable
 
     [DllImport("winmm.dll")] private static extern uint waveInGetNumDevs();
     [DllImport("winmm.dll")] private static extern uint waveInOpen(out IntPtr hWaveIn, uint uDeviceID, ref WaveFormatEx lpFormat, IntPtr dwCallback, IntPtr dwInstance, uint fdwOpen);
-    [DllImport("winmm.dll")] private static extern uint waveInPrepareHeader(IntPtr hWaveIn, ref WaveHdr lpWaveInHdr, uint uSize);
-    [DllImport("winmm.dll")] private static extern uint waveInAddBuffer(IntPtr hWaveIn, ref WaveHdr lpWaveInHdr, uint uSize);
+    [DllImport("winmm.dll")] private static extern uint waveInPrepareHeader(IntPtr hWaveIn, IntPtr lpWaveInHdr, uint uSize);
+    [DllImport("winmm.dll")] private static extern uint waveInAddBuffer(IntPtr hWaveIn, IntPtr lpWaveInHdr, uint uSize);
     [DllImport("winmm.dll")] private static extern uint waveInStart(IntPtr hWaveIn);
     [DllImport("winmm.dll")] private static extern uint waveInStop(IntPtr hWaveIn);
     [DllImport("winmm.dll")] private static extern uint waveInReset(IntPtr hWaveIn);
-    [DllImport("winmm.dll")] private static extern uint waveInUnprepareHeader(IntPtr hWaveIn, ref WaveHdr lpWaveInHdr, uint uSize);
+    [DllImport("winmm.dll")] private static extern uint waveInUnprepareHeader(IntPtr hWaveIn, IntPtr lpWaveInHdr, uint uSize);
     [DllImport("winmm.dll")] private static extern uint waveInClose(IntPtr hWaveIn);
 
     private IntPtr _hWaveIn = IntPtr.Zero;
     private short[]? _buffer;
     private GCHandle _pin;
-    private WaveHdr _hdr;
+    private IntPtr _hdrPtr = IntPtr.Zero;
+    private bool _hdrPrepared;
     private bool _recording;
     private DateTime _recordStartUtc;
 
@@ -118,15 +119,23 @@ public sealed class AudioCaptureService : IDisposable
 
         _buffer = new short[SampleRate * maxSeconds];
         _pin = GCHandle.Alloc(_buffer, GCHandleType.Pinned);
-        _hdr = new WaveHdr
+        uint sz = (uint)Marshal.SizeOf<WaveHdr>();
+        _hdrPtr = Marshal.AllocHGlobal((int)sz);
+        var hdr = new WaveHdr
         {
             lpData = _pin.AddrOfPinnedObject(),
             dwBufferLength = (uint)(_buffer.Length * sizeof(short))
         };
+        Marshal.StructureToPtr(hdr, _hdrPtr, fDeleteOld: false);
 
-        uint sz = (uint)Marshal.SizeOf<WaveHdr>();
-        if (waveInPrepareHeader(_hWaveIn, ref _hdr, sz) != 0 ||
-            waveInAddBuffer(_hWaveIn, ref _hdr, sz) != 0 ||
+        if (waveInPrepareHeader(_hWaveIn, _hdrPtr, sz) != 0)
+        {
+            CleanupHandles();
+            return false;
+        }
+        _hdrPrepared = true;
+
+        if (waveInAddBuffer(_hWaveIn, _hdrPtr, sz) != 0 ||
             waveInStart(_hWaveIn) != 0)
         {
             CleanupHandles();
@@ -147,10 +156,15 @@ public sealed class AudioCaptureService : IDisposable
         uint recordedBytes = 0;
         try
         {
-            waveInStop(_hWaveIn);
-            waveInReset(_hWaveIn);
-            recordedBytes = _hdr.dwBytesRecorded;
-            waveInUnprepareHeader(_hWaveIn, ref _hdr, (uint)Marshal.SizeOf<WaveHdr>());
+            if (_hWaveIn != IntPtr.Zero)
+            {
+                waveInStop(_hWaveIn);
+                waveInReset(_hWaveIn);
+            }
+            if (_hdrPtr != IntPtr.Zero)
+            {
+                recordedBytes = Marshal.PtrToStructure<WaveHdr>(_hdrPtr).dwBytesRecorded;
+            }
         }
         catch { }
 
@@ -160,6 +174,7 @@ public sealed class AudioCaptureService : IDisposable
             double elapsedSec = Math.Clamp((DateTime.UtcNow - _recordStartUtc).TotalSeconds, 0.25, _buffer.Length / (double)SampleRate);
             sampleCount = Math.Min(_buffer.Length, (int)(elapsedSec * SampleRate));
         }
+        sampleCount = Math.Clamp(sampleCount, 0, _buffer.Length);
 
         var pcmShort = new short[sampleCount];
         Array.Copy(_buffer, pcmShort, sampleCount);
@@ -222,9 +237,21 @@ public sealed class AudioCaptureService : IDisposable
     {
         if (_hWaveIn != IntPtr.Zero)
         {
+            try { waveInReset(_hWaveIn); } catch { }
+            if (_hdrPrepared && _hdrPtr != IntPtr.Zero)
+            {
+                try { waveInUnprepareHeader(_hWaveIn, _hdrPtr, (uint)Marshal.SizeOf<WaveHdr>()); } catch { }
+                _hdrPrepared = false;
+            }
             try { waveInClose(_hWaveIn); } catch { }
             _hWaveIn = IntPtr.Zero;
         }
+        if (_hdrPtr != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(_hdrPtr);
+            _hdrPtr = IntPtr.Zero;
+        }
+        _hdrPrepared = false;
         if (_pin.IsAllocated) _pin.Free();
         _buffer = null;
     }

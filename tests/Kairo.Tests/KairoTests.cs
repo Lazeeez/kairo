@@ -137,7 +137,7 @@ public sealed class PrivacyAndRoutingTests
             .SelectMany(s => s.Value.EnumerateObject()).SelectMany(i => i.Value.EnumerateArray()).Select(p => p.GetString()!.Trim().ToLowerInvariant()).ToHashSet();
         var examples = IntentClassifier.LoadExamples().SelectMany(e => e.Value).Select(p => p.Trim().ToLowerInvariant()).ToList();
         Assert.True(tested.Count >= 120 && examples.Count >= 100);
-        Assert.Empty(examples.Where(tested.Contains));
+        Assert.DoesNotContain(examples, example => tested.Contains(example));
     }
 
     [Fact]
@@ -362,6 +362,27 @@ public sealed class PrivacyAndRoutingTests
 
 public sealed class OnnxInferenceIntegrationTests
 {
+    [RequiresModelsFact("onnx/multilingual_e5_small_uint8.onnx", "onnx/me5_vocab.json")]
+    public async Task FolderWatchIndexesAtomicSavesAndSkipsDependencies()
+    {
+        using var catalog = new ModelCatalog(ModelCatalog.ResolveModelsRoot());
+        using var rag = new LocalRagEngine(new OnnxEmbeddingEngine(catalog), Temp.Dir(), preferEpzero: false);
+        var docs = Temp.Dir();
+        string dependencies = Directory.CreateDirectory(Path.Combine(docs, "Node_Modules")).FullName;
+        const string content = "These release notes explain how to migrate the project to a new version.";
+        File.WriteAllText(Path.Combine(dependencies, "before.md"), content);
+        Assert.Equal(0, rag.IngestPathsDetailed([docs]).FilesAdded);
+
+        var indexed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rag.OnAutoReindexed += message => indexed.TrySetResult(message);
+        File.WriteAllText(Path.Combine(dependencies, "after.md"), content);
+        string staging = Path.Combine(docs, "notes.tmp");
+        File.WriteAllText(staging, content);
+        File.Move(staging, Path.Combine(docs, "notes.md"));
+        Assert.Contains("Auto-reindexed notes.md", await indexed.Task.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Equal("notes.md", Assert.Single(rag.IndexedFiles));
+    }
+
     [RequiresModelsFact("onnx/intent_router_int8.onnx")]
     public void OnnxHelpers_RunRealIntentInkAudioVisionInferenceAndVerifyCatalog()
     {
@@ -471,6 +492,14 @@ public sealed class OnnxInferenceIntegrationTests
             // Cross-lingual Japanese query against the same indexed document
             var (jaHits, _) = rag.Query("マイナンバーや機密情報の扱いについて", topK: 2, mode: "hybrid");
             Assert.True(jaHits.Count >= 1);
+
+            // A 40-chunk prefix used to silently discard the last 18k characters.
+            string longPath = Path.Combine(tmpRag, "long.md");
+            File.WriteAllText(longPath, new string('a', 39000) + " finalsectionmarker");
+            var longDoc = rag.IngestPathsDetailed([longPath]);
+            Assert.True(longDoc.ChunksAdded > 40);
+            Assert.Equal(1, rag.IngestPathsDetailed([longPath]).FilesSkippedUnchanged);
+            rag.RemoveSource("long.md");
 
             // Meeting Copilot transcript indexing + metadata source_type filtering
             var (mChunks, _) = rag.IngestMeetingTranscript("yamato-sync.md",

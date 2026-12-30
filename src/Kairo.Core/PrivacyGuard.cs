@@ -79,9 +79,11 @@ public sealed partial class PrivacyGuard
             // every character position, so each match can be cut from the original text.
             string folded = FoldFullWidth(sanitized);
             var matches = regex.Matches(folded).Where(m => name != "PHONE" || !YearRange.IsMatch(m.Value)).ToList();
+            if (name == "CREDIT_CARD")
+                matches = matches.Where(IsLikelyCardNumberMatch).ToList();
+            else if (name == "JP_MYNUMBER")
+                matches = matches.Where(IsValidJpMyNumberMatch).ToList();
             if (matches.Count == 0) continue;
-            if (name == "CREDIT_CARD" && !ContainsLikelyCardNumber(matches)) continue;
-            if (name == "JP_MYNUMBER" && !ContainsValidJpMyNumber(matches)) continue;
 
             if (!detected.Contains(name)) detected.Add(name);
             var sb = new StringBuilder(sanitized);
@@ -97,7 +99,7 @@ public sealed partial class PrivacyGuard
         }
 
         bool injectionFlagged = false;
-        string extScan = (untrustedExternalText ?? string.Empty) + "\n" + text;
+        string extScan = FoldFullWidth((untrustedExternalText ?? string.Empty) + "\n" + text);
         if (InjectionPatterns.Any(p => p.IsMatch(extScan)))
         {
             injectionFlagged = true;
@@ -145,15 +147,39 @@ public sealed partial class PrivacyGuard
     public PrivacyReport IncludeSurroundingText(PrivacyReport report, IEnumerable<string?> surroundingText)
     {
         var extra = Assess(string.Join("\n", surroundingText.Where(t => !string.IsNullOrWhiteSpace(t))), strictLocalOnly: false);
-        if (extra.Tier != SensitivityTier.SensitivePii) return report;
+        if (extra.Tier == SensitivityTier.Public && !extra.PromptInjectionFlagged)
+            return report;
 
-        var found = extra.DetectedPatterns.Where(p => p != "PROMPT_INJECTION_GUARD").ToList();
+        var mergedTier = (SensitivityTier)Math.Max((int)report.Tier, (int)extra.Tier);
+        bool mergedInjection = report.PromptInjectionFlagged || extra.PromptInjectionFlagged;
+        var mergedPatterns = report.DetectedPatterns.Concat(extra.DetectedPatterns).Distinct().ToList();
+
+        string summary;
+        if (extra.Tier == SensitivityTier.SensitivePii)
+        {
+            var found = extra.DetectedPatterns.Where(p => p != "PROMPT_INJECTION_GUARD").ToList();
+            summary = $"Sensitive content in the instructions or earlier messages ({string.Join(", ", found)}) — cloud blocked; forced local on-device execution.";
+        }
+        else if (extra.PromptInjectionFlagged && extra.Tier == SensitivityTier.Private)
+        {
+            summary = "Private content and prompt-injection pattern detected in instructions or earlier messages — cloud blocked; kept on-device.";
+        }
+        else if (extra.Tier == SensitivityTier.Private)
+        {
+            summary = "Private content in the instructions or earlier messages — cloud blocked; kept on-device.";
+        }
+        else
+        {
+            summary = "Prompt-injection pattern detected in instructions or earlier messages — cloud blocked; kept on-device.";
+        }
+
         return report with
         {
-            Tier = SensitivityTier.SensitivePii,
-            DetectedPatterns = report.DetectedPatterns.Concat(found).Distinct().ToList(),
+            Tier = mergedTier,
+            DetectedPatterns = mergedPatterns,
             CloudPermitted = false,
-            Summary = $"Sensitive content in the instructions or earlier messages ({string.Join(", ", found)}) — cloud blocked; forced local on-device execution."
+            PromptInjectionFlagged = mergedInjection,
+            Summary = summary
         };
     }
 
@@ -191,26 +217,16 @@ public sealed partial class PrivacyGuard
         return (digits12[11] - '0') == expected;
     }
 
-    private static bool ContainsValidJpMyNumber(IReadOnlyList<Match> matches)
+    private static bool IsValidJpMyNumberMatch(Match m)
     {
-        foreach (Match m in matches)
-        {
-            var digits = new string(m.Value.Where(char.IsDigit).ToArray());
-            if (digits.Length == 12 && IsValidJpMyNumber(digits))
-                return true;
-        }
-        return false;
+        var digits = new string(m.Value.Where(char.IsDigit).ToArray());
+        return digits.Length == 12 && IsValidJpMyNumber(digits);
     }
 
-    private static bool ContainsLikelyCardNumber(IReadOnlyList<Match> matches)
+    private static bool IsLikelyCardNumberMatch(Match m)
     {
-        foreach (Match m in matches)
-        {
-            var digits = new string(m.Value.Where(char.IsDigit).ToArray());
-            if (digits.Length is >= 13 and <= 16 && PassesLuhn(digits))
-                return true;
-        }
-        return false;
+        var digits = new string(m.Value.Where(char.IsDigit).ToArray());
+        return digits.Length is >= 13 and <= 16 && PassesLuhn(digits);
     }
 
     private static bool PassesLuhn(string digits)

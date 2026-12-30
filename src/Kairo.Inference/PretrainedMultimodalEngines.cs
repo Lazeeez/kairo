@@ -6,6 +6,38 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace Kairo.Inference;
 
+internal static class VisionNormalization
+{
+    /// <summary>
+    /// Applies per-channel (x - mean) / std normalization when the input tensor is in raw [0, 1] RGB NCHW range.
+    /// Pre-normalized tensors outside [0, 1] are returned untouched so existing callers never double-normalize.
+    /// </summary>
+    public static float[] NormalizeIfUnitRange(float[] rgbNchw, float[] mean, float[] std)
+    {
+        if (rgbNchw.Length == 0 || rgbNchw.Length % 3 != 0)
+            return rgbNchw;
+
+        for (int i = 0; i < rgbNchw.Length; i++)
+        {
+            float v = rgbNchw[i];
+            if (v < -1e-4f || v > 1.0001f)
+                return rgbNchw;
+        }
+
+        int plane = rgbNchw.Length / 3;
+        var output = new float[rgbNchw.Length];
+        for (int c = 0; c < 3; c++)
+        {
+            float m = mean[c];
+            float invStd = 1f / std[c];
+            int offset = c * plane;
+            for (int i = 0; i < plane; i++)
+                output[offset + i] = (rgbNchw[offset + i] - m) * invStd;
+        }
+        return output;
+    }
+}
+
 /// <summary>
 /// Runs the real pretrained Silero VAD v5 ONNX model (16 kHz, 512-sample windows)
 /// for accurate speech activity detection and hands-free voice end-pointing.
@@ -27,7 +59,8 @@ public sealed class SileroVadEngine
         if (!IsAvailable || pcm16k.Length < 512)
             return (0, 0, 0);
 
-        var (session, _) = _catalog.GetOrCreateSession("silero-vad-v5", preferDirectMl: false);
+        using var lease = _catalog.AcquireSession("silero-vad-v5", preferDirectMl: false);
+        var session = lease.Session;
         var state = new float[2 * 1 * 128];
         var srTensor = new DenseTensor<long>(new long[] { 16000 }, ReadOnlySpan<int>.Empty);
 
@@ -64,7 +97,8 @@ public sealed class SileroVadEngine
         if (!IsAvailable || chunk512.Length < 512) return 0;
         try
         {
-            var (session, _) = _catalog.GetOrCreateSession("silero-vad-v5", preferDirectMl: false);
+            using var lease = _catalog.AcquireSession("silero-vad-v5", preferDirectMl: false);
+            var session = lease.Session;
             var inputs = new List<NamedOnnxValue>
             {
                 NamedOnnxValue.CreateFromTensor("input", new DenseTensor<float>(chunk512, [1, 512])),
@@ -119,14 +153,20 @@ public sealed class ClipVisionEngine
         }
     }
 
+    private static readonly float[] ClipMean = [0.48145466f, 0.4578275f, 0.40821073f];
+    private static readonly float[] ClipStd = [0.26862954f, 0.26130258f, 0.27577711f];
+
     public (IReadOnlyList<(string Id, string Description, double Score)> TopMatches, double LatencyMs, string Provider)
         AnalyzeImage(float[] rgb224x224Nchw, int topK = 3)
     {
         if (!IsAvailable || rgb224x224Nchw.Length != 3 * 224 * 224)
             return ([], 0, "none");
 
-        var (session, ep) = _catalog.GetOrCreateSession("clip-vit-b32-vision-int8", preferDirectMl: false);
-        var tensor = new DenseTensor<float>(rgb224x224Nchw, [1, 3, 224, 224]);
+        using var lease = _catalog.AcquireSession("clip-vit-b32-vision-int8", preferDirectMl: false);
+        var session = lease.Session;
+        string ep = lease.ActualEp;
+        float[] normalized = VisionNormalization.NormalizeIfUnitRange(rgb224x224Nchw, ClipMean, ClipStd);
+        var tensor = new DenseTensor<float>(normalized, [1, 3, 224, 224]);
 
         var sw = Stopwatch.StartNew();
         using var outputs = session.Run([NamedOnnxValue.CreateFromTensor("pixel_values", tensor)]);

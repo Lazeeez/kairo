@@ -42,7 +42,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public HotkeyRegistrationResult TryRegisterPreset(IntPtr hwnd, string preset = "Ctrl+Shift+Space", int id = 0x4B41)
     {
-        UnregisterCurrent();
+        UnregisterPrimary();
         _hwnd = hwnd;
         _id = id;
 
@@ -100,13 +100,18 @@ public sealed class GlobalHotkeyService : IDisposable
         keybd_event(VkControl, 0, KeyeventfKeyup, UIntPtr.Zero);
     }
 
-    private void UnregisterCurrent()
+    private void UnregisterPrimary()
     {
         if (_registered && _hwnd != IntPtr.Zero)
         {
             UnregisterHotKey(_hwnd, _id);
             _registered = false;
         }
+    }
+
+    private void UnregisterAll()
+    {
+        UnregisterPrimary();
         if (_quickRegistered && _hwnd != IntPtr.Zero)
         {
             UnregisterHotKey(_hwnd, QuickTransformHotkeyId);
@@ -114,5 +119,5 @@ public sealed class GlobalHotkeyService : IDisposable
         }
     }
 
-    public void Dispose() => UnregisterCurrent();
+    public void Dispose() => UnregisterAll();
 }

@@ -106,8 +106,8 @@ public sealed class SlashCommandRegistry
         {
             new("/jp", "Translate → Business Japanese", "Natural polite Japanese (keigo) using the Smart model",
                 "Translate the user's text into natural, polite business Japanese (keigo). Output ONLY the Japanese translation with no romaji or English commentary.", "Smart"),
-            new("/en", "Translate → Natural English", "Clear, concise English translation",
-                "Translate the user's text into clear, natural, idiomatic English. Output ONLY the English translation.", "Fast"),
+            new("/en", "Translate → Natural English", "Clear, concise English translation using the Smart model",
+                "Translate the user's text into clear, natural, idiomatic English. Output ONLY the English translation.", "Smart"),
             new("/fix", "Debug & Fix Code", "Identify root cause and output clean fixed code",
                 "You are a principal software engineer. Identify the bug or root cause concisely and output the corrected code inside a fenced markdown code block.", "Smart"),
             new("/pr", "Code Review / PR Notes", "Architectural review: bugs, edge cases, perf",

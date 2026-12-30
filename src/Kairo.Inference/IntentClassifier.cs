@@ -85,10 +85,11 @@ public sealed class IntentClassifier(OnnxEmbeddingEngine embedder)
         return JsonSerializer.Deserialize<Dictionary<string, string[]>>(stream)!;
     }
 
-    private static double Dot(float[] a, float[] b)
+    internal static double Dot(float[] a, float[] b)
     {
+        int n = Math.Min(a.Length, b.Length);
         double sum = 0;
-        for (int i = 0; i < a.Length; i++) sum += a[i] * b[i];
+        for (int i = 0; i < n; i++) sum += a[i] * b[i];
         return sum;
     }
 

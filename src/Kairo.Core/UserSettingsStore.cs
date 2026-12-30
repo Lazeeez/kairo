@@ -35,15 +35,38 @@ public sealed class UserSettingsStore
     private readonly string _settingsPath;
     private readonly string _historyPath;
     private readonly string _plainHistoryPath; // written by earlier versions
+    private readonly string _mutexName;
 
     public UserSettingsStore(string? rootDirectory = null)
     {
-        string dir = rootDirectory ?? KairoPaths.DataDirectory;
+        string dir = Path.GetFullPath(rootDirectory ?? KairoPaths.DataDirectory);
         Directory.CreateDirectory(dir);
         _settingsPath = Path.Combine(dir, "settings.json");
         _historyPath = Path.Combine(dir, "history.dat");
         _plainHistoryPath = Path.Combine(dir, "history.json");
+        byte[] id = SHA256.HashData(Encoding.UTF8.GetBytes(dir.ToUpperInvariant()));
+        _mutexName = @"Local\Kairo.UserSettings." + Convert.ToHexString(id, 0, 8);
         EncryptOldHistory();
+    }
+
+    private void WithStoreLock(Action action)
+    {
+        using var mutex = new Mutex(false, _mutexName);
+        bool held = false;
+        try
+        {
+            try { held = mutex.WaitOne(TimeSpan.FromSeconds(5)); }
+            catch (AbandonedMutexException) { held = true; }
+            if (!held) return;
+            action();
+        }
+        finally
+        {
+            if (held)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+        }
     }
 
     public UserSettings LoadSettings()
@@ -61,7 +84,12 @@ public sealed class UserSettingsStore
     {
         try
         {
-            File.WriteAllText(_settingsPath, JsonSerializer.Serialize(settings, JsonOpts));
+            WithStoreLock(() =>
+            {
+                string tmp = $"{_settingsPath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(settings, JsonOpts));
+                File.Move(tmp, _settingsPath, overwrite: true);
+            });
         }
         catch { }
     }
@@ -80,21 +108,33 @@ public sealed class UserSettingsStore
     {
         try
         {
-            List<HistoryEntry> list = [];
-            if (File.Exists(_historyPath))
+            WithStoreLock(() =>
             {
-                // A file that cannot be read (copied from another account, damaged) is kept, not overwritten.
-                try { list = ReadHistory(); }
-                catch (Exception ex) when (ex is CryptographicException or JsonException)
+                List<HistoryEntry> list = [];
+                if (File.Exists(_historyPath))
                 {
-                    File.Move(_historyPath, $"{_historyPath}.unreadable-{DateTime.UtcNow:yyyyMMddHHmmss}", overwrite: true);
+                    // A file that cannot be read (copied from another account, damaged) is kept, not overwritten.
+                    try { list = ReadHistory(); }
+                    catch (Exception ex) when (ex is CryptographicException or JsonException)
+                    {
+                        ArchiveUnreadableHistory();
+                    }
                 }
-            }
-            list.Insert(0, entry);
-            if (list.Count > maxItems) list = list.Take(maxItems).ToList();
-            WriteHistory(list);
+                list.Insert(0, entry);
+                if (list.Count > maxItems) list = list.Take(maxItems).ToList();
+                WriteHistory(list);
+            });
         }
         catch { }
+    }
+
+    private void ArchiveUnreadableHistory()
+    {
+        if (!File.Exists(_historyPath)) return;
+        string dest = $"{_historyPath}.unreadable-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        if (File.Exists(dest))
+            dest = $"{_historyPath}.unreadable-{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid().ToString("N")[..4]}";
+        File.Move(_historyPath, dest, overwrite: true);
     }
 
     private List<HistoryEntry> ReadHistory() =>
@@ -102,7 +142,7 @@ public sealed class UserSettingsStore
 
     private void WriteHistory(List<HistoryEntry> list)
     {
-        string tmp = _historyPath + ".tmp";
+        string tmp = $"{_historyPath}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
         File.WriteAllBytes(tmp, Protect(JsonSerializer.SerializeToUtf8Bytes(list)));
         File.Move(tmp, _historyPath, overwrite: true);
     }
@@ -114,11 +154,24 @@ public sealed class UserSettingsStore
         try
         {
             if (!File.Exists(_plainHistoryPath)) return;
-            var old = JsonSerializer.Deserialize<List<HistoryEntry>>(File.ReadAllText(_plainHistoryPath)) ?? [];
-            var merged = (File.Exists(_historyPath) ? ReadHistory() : []).Concat(old).DistinctBy(h => (h.Id, h.TimestampUtc))
-                .OrderByDescending(h => h.TimestampUtc).ToList();
-            WriteHistory(merged);
-            if (ReadHistory().Count == merged.Count) File.Delete(_plainHistoryPath);
+            WithStoreLock(() =>
+            {
+                if (!File.Exists(_plainHistoryPath)) return;
+                var old = JsonSerializer.Deserialize<List<HistoryEntry>>(File.ReadAllText(_plainHistoryPath)) ?? [];
+                List<HistoryEntry> existing = [];
+                if (File.Exists(_historyPath))
+                {
+                    try { existing = ReadHistory(); }
+                    catch (Exception ex) when (ex is CryptographicException or JsonException)
+                    {
+                        ArchiveUnreadableHistory();
+                    }
+                }
+                var merged = existing.Concat(old).DistinctBy(h => (h.Id, h.TimestampUtc))
+                    .OrderByDescending(h => h.TimestampUtc).ToList();
+                WriteHistory(merged);
+                if (ReadHistory().Count == merged.Count) File.Delete(_plainHistoryPath);
+            });
         }
         catch { }
     }

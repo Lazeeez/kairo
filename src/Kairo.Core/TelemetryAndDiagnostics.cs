@@ -14,13 +14,12 @@ public sealed class TelemetryAndDiagnostics
     private const int MaxRingLines = 250;
 
     public string LogDirectory { get; }
-    public string LogFilePath { get; }
+    public string LogFilePath => Path.Combine(LogDirectory, $"kairo-{DateTime.UtcNow:yyyyMMdd}.jsonl");
 
     public TelemetryAndDiagnostics(string? logDirectory = null)
     {
         LogDirectory = logDirectory ?? Path.Combine(KairoPaths.DataDirectory, "logs");
         Directory.CreateDirectory(LogDirectory);
-        LogFilePath = Path.Combine(LogDirectory, $"kairo-{DateTime.UtcNow:yyyyMMdd}.jsonl");
     }
 
     public void RecordInference(KairoResponse response, HardwareSnapshot hardware)

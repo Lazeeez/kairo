@@ -54,7 +54,9 @@ public sealed class OnnxHelperEngine
         ClassifyIntentAndSensitivity(string text, bool preferDirectMl = false)
     {
         string modelId = preferDirectMl ? "intent-router-fp32" : "intent-router-int8";
-        var (session, ep) = _catalog.GetOrCreateSession(modelId, preferDirectMl);
+        using var lease = _catalog.AcquireSession(modelId, preferDirectMl);
+        var session = lease.Session;
+        string ep = lease.ActualEp;
 
         var ids = EncodeText(text);
         var tensor = new DenseTensor<long>(ids, [1, _maxSeqLen]);
@@ -84,7 +86,9 @@ public sealed class OnnxHelperEngine
         ClassifyInkGesture(float[] gray64x64, bool preferDirectMl = false)
     {
         string modelId = preferDirectMl ? "ink-gesture-fp32" : "ink-gesture-int8";
-        var (session, ep) = _catalog.GetOrCreateSession(modelId, preferDirectMl);
+        using var lease = _catalog.AcquireSession(modelId, preferDirectMl);
+        var session = lease.Session;
+        string ep = lease.ActualEp;
 
         var tensor = new DenseTensor<float>(gray64x64, [1, 1, 64, 64]);
         var sw = Stopwatch.StartNew();
@@ -99,7 +103,9 @@ public sealed class OnnxHelperEngine
         ClassifyAudioVad(float[] mel40x48, bool preferDirectMl = false)
     {
         string modelId = preferDirectMl ? "audio-vad-fp32" : "audio-vad-int8";
-        var (session, ep) = _catalog.GetOrCreateSession(modelId, preferDirectMl);
+        using var lease = _catalog.AcquireSession(modelId, preferDirectMl);
+        var session = lease.Session;
+        string ep = lease.ActualEp;
 
         var tensor = new DenseTensor<float>(mel40x48, [1, 1, 40, 48]);
         var sw = Stopwatch.StartNew();
@@ -111,13 +117,19 @@ public sealed class OnnxHelperEngine
         return (_audioLabels[Math.Clamp(idx, 0, _audioLabels.Length - 1)], vad, sw.Elapsed.TotalMilliseconds, ep);
     }
 
+    private static readonly float[] ImageNetMean = [0.485f, 0.456f, 0.406f];
+    private static readonly float[] ImageNetStd = [0.229f, 0.224f, 0.225f];
+
     public (string SceneTag, double Confidence, double LatencyMs, string Provider)
         ClassifyVisionScene(float[] rgb224x224, bool preferDirectMl = true)
     {
         string modelId = preferDirectMl ? "vision-resnet18-fp32" : "vision-resnet18-int8";
-        var (session, ep) = _catalog.GetOrCreateSession(modelId, preferDirectMl);
+        using var lease = _catalog.AcquireSession(modelId, preferDirectMl);
+        var session = lease.Session;
+        string ep = lease.ActualEp;
 
-        var tensor = new DenseTensor<float>(rgb224x224, [1, 3, 224, 224]);
+        float[] normalized = VisionNormalization.NormalizeIfUnitRange(rgb224x224, ImageNetMean, ImageNetStd);
+        var tensor = new DenseTensor<float>(normalized, [1, 3, 224, 224]);
         var sw = Stopwatch.StartNew();
         using var outputs = session.Run([NamedOnnxValue.CreateFromTensor("rgb_image", tensor)]);
         sw.Stop();
@@ -130,7 +142,9 @@ public sealed class OnnxHelperEngine
     public BenchmarkRow BenchmarkModel(string modelId, bool preferDirectMl, int warmup = 5, int iterations = 30)
     {
         var entry = _catalog.GetEntry(modelId);
-        var (session, actualEp) = _catalog.GetOrCreateSession(modelId, preferDirectMl);
+        using var lease = _catalog.AcquireSession(modelId, preferDirectMl);
+        var session = lease.Session;
+        string actualEp = lease.ActualEp;
 
         List<NamedOnnxValue> inputs = entry.Family switch
         {

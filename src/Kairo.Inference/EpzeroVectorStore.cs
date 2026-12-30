@@ -44,6 +44,7 @@ public sealed class EpzeroVectorStore : IVectorStore
     private readonly string _storeDir;
     private readonly string _workerScript;
     private readonly int _dim;
+    private readonly TimeSpan _rpcTimeout;
     private readonly object _rpcLock = new();
     private Process? _proc;
     private StreamWriter? _stdin;
@@ -75,10 +76,11 @@ public sealed class EpzeroVectorStore : IVectorStore
         }
     }
 
-    public EpzeroVectorStore(string storeDir, string? workerScriptPath = null, int dim = 384)
+    public EpzeroVectorStore(string storeDir, string? workerScriptPath = null, int dim = 384, TimeSpan? rpcTimeout = null)
     {
         _storeDir = storeDir;
         _dim = dim;
+        _rpcTimeout = rpcTimeout ?? TimeSpan.FromSeconds(30);
         _workerScript = workerScriptPath ?? LocateWorkerScript();
         TryStartWorker();
     }
@@ -176,20 +178,44 @@ public sealed class EpzeroVectorStore : IVectorStore
             {
                 _stdin!.WriteLine(JsonSerializer.Serialize(payload));
                 _stdin.Flush();
-                line = _stdout!.ReadLine();
+                var readTask = _stdout!.ReadLineAsync();
+                if (!readTask.Wait(_rpcTimeout))
+                {
+                    StopWorkerUnsafe();
+                    throw new VectorStoreException($"The Epzero worker timed out after {_rpcTimeout.TotalSeconds:0.#}s. {_lastStderr}".Trim());
+                }
+                line = readTask.Result;
             }
-            catch (IOException ex)
+            catch (VectorStoreException)
             {
-                _available = false;
+                throw;
+            }
+            catch (AggregateException ex) when (ex.InnerException is IOException or ObjectDisposedException)
+            {
+                StopWorkerUnsafe();
+                throw new VectorStoreException($"The Epzero worker stopped unexpectedly. {_lastStderr}".Trim(), ex.InnerException);
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                StopWorkerUnsafe();
                 throw new VectorStoreException($"The Epzero worker stopped unexpectedly. {_lastStderr}".Trim(), ex);
             }
             if (string.IsNullOrWhiteSpace(line))
             {
-                _available = false;
+                StopWorkerUnsafe();
                 throw new VectorStoreException($"The Epzero worker stopped unexpectedly. {_lastStderr}".Trim());
             }
 
-            var doc = JsonDocument.Parse(line);
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(line);
+            }
+            catch (JsonException ex)
+            {
+                StopWorkerUnsafe();
+                throw new VectorStoreException($"The Epzero worker returned malformed JSON. {_lastStderr}".Trim(), ex);
+            }
             if (doc.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)
                 return doc;
             using (doc)

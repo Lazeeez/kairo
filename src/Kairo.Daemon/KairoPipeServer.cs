@@ -143,8 +143,15 @@ public sealed class KairoPipeServer : BackgroundService
                         bool cancelled = false;
                         if (_inFlight.TryGetValue(env.RequestId, out var reqCts))
                         {
-                            reqCts.Cancel();
-                            cancelled = true;
+                            try
+                            {
+                                reqCts.Cancel();
+                                cancelled = true;
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                                // Request finished and disposed its CTS concurrently.
+                            }
                         }
                         await WriteReplyAsync(writer, new IpcReply(env.RequestId, true, cancelled ? "cancelled" : "not_found"));
                         break;
@@ -174,6 +181,10 @@ public sealed class KairoPipeServer : BackgroundService
                                 {
                                     var chunk = new IpcReply(env.RequestId, true, token, "__token__");
                                     lock (writer) { writer.WriteLine(JsonSerializer.Serialize(chunk)); }
+                                }
+                                catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+                                {
+                                    try { linkedCts.Cancel(); } catch (ObjectDisposedException) { }
                                 }
                                 catch { }
                             }, linkedCts.Token);

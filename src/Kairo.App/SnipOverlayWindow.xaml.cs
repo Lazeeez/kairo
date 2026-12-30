@@ -81,12 +81,13 @@ public partial class SnipOverlayWindow : Window
             return;
         }
 
-        // Convert WPF DIPs to physical screen pixels
-        var dpi = VisualTreeHelper.GetDpi(this);
-        int pxX = (int)Math.Round((Left + x) * dpi.DpiScaleX);
-        int pxY = (int)Math.Round((Top + y) * dpi.DpiScaleY);
-        int pxW = (int)Math.Round(w * dpi.DpiScaleX);
-        int pxH = (int)Math.Round(h * dpi.DpiScaleY);
+        // Convert WPF coordinates to exact physical screen pixels across mixed-DPI monitors.
+        var topLeftPx = OverlayCanvas.PointToScreen(new System.Windows.Point(x, y));
+        var bottomRightPx = OverlayCanvas.PointToScreen(new System.Windows.Point(x + w, y + h));
+        int pxX = (int)Math.Round(topLeftPx.X);
+        int pxY = (int)Math.Round(topLeftPx.Y);
+        int pxW = Math.Max(1, (int)Math.Round(bottomRightPx.X - topLeftPx.X));
+        int pxH = Math.Max(1, (int)Math.Round(bottomRightPx.Y - topLeftPx.Y));
 
         SelectedPhysicalRect = new Rectangle(pxX, pxY, pxW, pxH);
         DialogResult = true;

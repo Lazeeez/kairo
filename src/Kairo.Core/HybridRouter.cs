@@ -7,6 +7,17 @@ namespace Kairo.Core;
 /// </summary>
 public sealed class HybridRouter
 {
+    private const double MinKvHeadroomMb = 400.0;
+
+    public static double EstimateResidentVramMb(string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return 0;
+        if (modelId.Equals("phi-4-mini-int4-dml", StringComparison.OrdinalIgnoreCase)) return 3500;
+        if (modelId.Equals("qwen3-4b-int4-dml", StringComparison.OrdinalIgnoreCase)) return 3100;
+        if (modelId.Equals("qwen2.5-1.5b-int4-dml", StringComparison.OrdinalIgnoreCase)) return 1400;
+        return 0;
+    }
+
     public RoutingReceipt Decide(
         KairoRequest request,
         HardwareSnapshot hardware,
@@ -156,9 +167,20 @@ public sealed class HybridRouter
         }
 
         // 4. DirectML GPU Available (RTX 4050 / iGPU) -> Check live free VRAM before DirectML allocation
-        if (dmlOk && liveFreeVramMb < 1600)
+        // Credit back Kairo's own resident model VRAM when evaluating a switch, and require KV headroom when keeping it.
+        bool keepingLoadedModel = !string.IsNullOrWhiteSpace(opt.CurrentlyLoadedModelId) &&
+                                  string.Equals(localSlmId, opt.CurrentlyLoadedModelId, StringComparison.OrdinalIgnoreCase);
+        double residentVramMb = EstimateResidentVramMb(opt.CurrentlyLoadedModelId);
+        double effectiveFreeForSwitchMb = liveFreeVramMb > 0 ? liveFreeVramMb + residentVramMb : 0;
+        bool vramCriticallyLow = keepingLoadedModel
+            ? (liveFreeVramMb > 0 && liveFreeVramMb < MinKvHeadroomMb)
+            : (effectiveFreeForSwitchMb < 1600);
+
+        if (dmlOk && vramCriticallyLow)
         {
-            reasons.Add($"Live free VRAM critically low ({liveFreeVramMb:F0} MB < 1600 MB) — proactively falling back to CPU to avoid DirectML OOM.");
+            reasons.Add(keepingLoadedModel
+                ? $"Live free VRAM critically low for KV-cache headroom ({liveFreeVramMb:F0} MB < {MinKvHeadroomMb:F0} MB) — proactively falling back to CPU to avoid DirectML OOM."
+                : $"Live free VRAM critically low ({effectiveFreeForSwitchMb:F0} MB < 1600 MB) — proactively falling back to CPU to avoid DirectML OOM.");
             KairoEventSource.Log.VramPressureDowngrade(liveFreeVramMb, "Proactive CPU fallback");
             fallbackChain.AddRange(["DmlExecutionProvider (VRAM contended)", "CPUExecutionProvider (qwen2.5-1.5b)", "OfflineFallback"]);
             return new RoutingReceipt(
@@ -211,7 +233,9 @@ public sealed class HybridRouter
 
     private static bool IsTranslation(KairoRequest request, string? intent) =>
         intent == "translate_en_ja" ||
-        string.Equals(request.ActionPreset, "EN ↔ JA", StringComparison.OrdinalIgnoreCase);
+        string.Equals(request.ActionPreset, "EN ↔ JA", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(request.ActionPreset, "/en", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(request.ActionPreset, "/jp", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// What the user should know when the Fast model answered what looks like a translation. It takes the model
@@ -232,6 +256,21 @@ public sealed class HybridRouter
         vramDowngraded = false;
         thermalDowngraded = false;
 
+        double residentVramMb = EstimateResidentVramMb(opt.CurrentlyLoadedModelId);
+        double effectiveFreeForSwitchMb = freeVramMb > 0 ? freeVramMb + residentVramMb : 0;
+
+        bool IsAlreadyLoaded(string id) =>
+            !string.IsNullOrWhiteSpace(opt.CurrentlyLoadedModelId) &&
+            string.Equals(opt.CurrentlyLoadedModelId, id, StringComparison.OrdinalIgnoreCase);
+
+        bool HasVramForModel(string id, double coldThresholdMb)
+        {
+            if (freeVramMb <= 0) return true;
+            return IsAlreadyLoaded(id)
+                ? freeVramMb >= MinKvHeadroomMb
+                : effectiveFreeForSwitchMb >= coldThresholdMb;
+        }
+
         if (string.Equals(opt.ModelTier, "Fast", StringComparison.OrdinalIgnoreCase))
         {
             reason = "Tier: Fast (Qwen2.5-1.5B INT4) manually selected.";
@@ -245,10 +284,10 @@ public sealed class HybridRouter
                 reason = $"Phi-4-mini requested, but GPU is warm ({gpuTempC:F0}°C >= 82°C) — capped to Fast (Qwen2.5-1.5B).";
                 return "qwen2.5-1.5b-int4-dml";
             }
-            if (freeVramMb > 0 && freeVramMb < 3700)
+            if (!HasVramForModel("phi-4-mini-int4-dml", 3700))
             {
                 vramDowngraded = true;
-                reason = $"Phi-4-mini requested, but live free VRAM ({freeVramMb:F0} MB < 3700 MB) — downgraded to Fast (Qwen2.5-1.5B).";
+                reason = $"Phi-4-mini requested, but live free VRAM ({freeVramMb:F0} MB) is insufficient — downgraded to Fast (Qwen2.5-1.5B).";
                 return "qwen2.5-1.5b-int4-dml";
             }
             reason = "Tier: Phi-4-mini 3.8B INT4 manually selected.";
@@ -262,24 +301,23 @@ public sealed class HybridRouter
                 reason = $"Smart tier requested, but GPU is warm ({gpuTempC:F0}°C >= 82°C) — capped to Fast (Qwen2.5-1.5B).";
                 return "qwen2.5-1.5b-int4-dml";
             }
-            if (freeVramMb > 0 && freeVramMb < 3300)
+            if (!HasVramForModel("qwen3-4b-int4-dml", 3300))
             {
                 vramDowngraded = true;
-                reason = $"Smart tier (Qwen3-4B) requested, but live free VRAM ({freeVramMb:F0} MB < 3300 MB) — safely downgraded to Fast (Qwen2.5-1.5B).";
+                reason = $"Smart tier (Qwen3-4B) requested, but live free VRAM ({freeVramMb:F0} MB) is insufficient — safely downgraded to Fast (Qwen2.5-1.5B).";
                 return "qwen2.5-1.5b-int4-dml";
             }
             reason = "Tier: Smart (Qwen3-4B INT4) manually selected.";
             return "qwen3-4b-int4-dml";
         }
 
-        // Sticky-tier hysteresis: if a Smart model (Qwen3-4B or Phi-4-mini) is already warm in VRAM and hardware is healthy,
-        // keep using it instead of paying a ~2s SSD-to-VRAM swap penalty for a single quick prompt.
-        bool smartLoaded = string.Equals(opt.CurrentlyLoadedModelId, "qwen3-4b-int4-dml", StringComparison.OrdinalIgnoreCase) ||
-                           string.Equals(opt.CurrentlyLoadedModelId, "phi-4-mini-int4-dml", StringComparison.OrdinalIgnoreCase);
+        // Sticky-tier hysteresis: if a Smart model (Qwen3-4B or Phi-4-mini) is already warm in VRAM and hardware is healthy
+        // with sufficient KV headroom, keep using it instead of paying a ~2s SSD-to-VRAM swap penalty.
+        bool smartLoaded = IsAlreadyLoaded("qwen3-4b-int4-dml") || IsAlreadyLoaded("phi-4-mini-int4-dml");
         if (smartLoaded &&
-            power == PowerProfile.AcPerformance && gpuTempC < 82.0 && (freeVramMb == 0 || freeVramMb >= 3300))
+            power == PowerProfile.AcPerformance && gpuTempC < 82.0 && (freeVramMb <= 0 || freeVramMb >= MinKvHeadroomMb))
         {
-            reason = $"Sticky-tier hysteresis: {opt.CurrentlyLoadedModelId} is already warm in VRAM — avoiding unnecessary 2s swap reload.";
+            reason = $"Sticky-tier hysteresis: {opt.CurrentlyLoadedModelId} is already warm in VRAM ({freeVramMb:F0} MB KV headroom) — avoiding unnecessary 2s swap reload.";
             return opt.CurrentlyLoadedModelId!;
         }
 
@@ -295,7 +333,11 @@ public sealed class HybridRouter
             return "qwen2.5-1.5b-int4-dml";
         }
 
-        if (heavyTask && power == PowerProfile.AcPerformance && freeVramMb >= 3300)
+        bool smartFitsAuto = IsAlreadyLoaded("qwen3-4b-int4-dml")
+            ? freeVramMb >= MinKvHeadroomMb
+            : effectiveFreeForSwitchMb >= 3300;
+
+        if (heavyTask && power == PowerProfile.AcPerformance && smartFitsAuto)
         {
             reason = translation
                 ? $"Auto tier selected Smart (Qwen3-4B) for translation on AC power ({freeVramMb:F0} MB free VRAM)."
@@ -303,10 +345,10 @@ public sealed class HybridRouter
             return "qwen3-4b-int4-dml";
         }
 
-        if (heavyTask && freeVramMb > 0 && freeVramMb < 3300)
+        if (heavyTask && freeVramMb > 0 && !smartFitsAuto)
         {
             vramDowngraded = true;
-            reason = $"Auto tier downgraded to Fast (Qwen2.5-1.5B) because free VRAM is {freeVramMb:F0} MB (< 3300 MB needed for Qwen3-4B).";
+            reason = $"Auto tier downgraded to Fast (Qwen2.5-1.5B) because available VRAM is {freeVramMb:F0} MB (< 3300 MB needed for Qwen3-4B).";
             return "qwen2.5-1.5b-int4-dml";
         }
 

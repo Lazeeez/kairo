@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using Kairo.Core;
 using Microsoft.ML.OnnxRuntimeGenAI;
 
@@ -17,10 +18,15 @@ public sealed class LocalSlmEngine : IDisposable
     public const string SmartModelId = "qwen3-4b-int4-dml";
     public const string Phi4ModelId = "phi-4-mini-int4-dml";
 
+    private static readonly Regex ChatControlTokenRegex = new(
+        @"<\|\s*(im_start|im_end|system|assistant|user|end|endoftext|eot_id)\s*\|>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private readonly string _modelsRoot;
     private readonly Action<string> _ensureTrusted;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<string> _dmlFailedModels = new(StringComparer.OrdinalIgnoreCase);
+    private bool _disposed;
 
     private Model? _model;
     private Tokenizer? _tokenizer;
@@ -91,7 +97,24 @@ public sealed class LocalSlmEngine : IDisposable
         return requestedModelId;
     }
 
+    /// <summary>
+    /// Neutralizes raw chat-template control tokens so user prompts, OCR/clipboard text,
+    /// or conversation history cannot break out of a role boundary.
+    /// </summary>
+    public static string SanitizeChatControlTokens(string? text) =>
+        string.IsNullOrEmpty(text)
+            ? string.Empty
+            : ChatControlTokenRegex.Replace(text, m => $"[{m.Groups[1].Value}]");
+
     public void ResetKvCache()
+    {
+        if (_disposed) return;
+        _gate.Wait();
+        try { ResetKvCacheInternal(); }
+        finally { _gate.Release(); }
+    }
+
+    private void ResetKvCacheInternal()
     {
         try { _activeGenerator?.Dispose(); } catch { }
         try { _activeParams?.Dispose(); } catch { }
@@ -103,6 +126,14 @@ public sealed class LocalSlmEngine : IDisposable
     }
 
     public void EnsureLoaded(string requestedModelId, bool preferDirectMl)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _gate.Wait();
+        try { EnsureLoadedInternal(requestedModelId, preferDirectMl); }
+        finally { _gate.Release(); }
+    }
+
+    private void EnsureLoadedInternal(string requestedModelId, bool preferDirectMl)
     {
         string modelId = ResolveAvailableModelId(requestedModelId);
         bool wantDml = preferDirectMl && !_dmlFailedModels.Contains(modelId);
@@ -163,12 +194,14 @@ public sealed class LocalSlmEngine : IDisposable
         IReadOnlyList<ChatTurn>? history = null,
         string? threadId = null)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         await _gate.WaitAsync(ct);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             return await Task.Run(() =>
             {
-                EnsureLoaded(requestedModelId, preferDirectMl);
+                EnsureLoadedInternal(requestedModelId, preferDirectMl);
 
                 // ORT GenAI 0.14.1 supports continuous decoding (multi-turn AppendTokenSequences KV-cache reuse)
                 // on CPUExecutionProvider (eliminating expensive CPU re-prefill on battery/fallback), whereas
@@ -181,69 +214,64 @@ public sealed class LocalSlmEngine : IDisposable
                                   _activeSystemPrompt == systemPrompt &&
                                   _activeKvTokens + maxNewTokens < 3072;
 
-                int promptTokens;
+                int promptTokens = 0;
                 bool kvCacheHit = false;
                 var sb = new StringBuilder();
                 var sw = Stopwatch.StartNew();
 
-                if (canReuseKv)
-                {
-                    try
-                    {
-                        // Reset ORT GenAI's EOS done-flag while retaining the warm GPU KV-cache in VRAM
-                        ulong curLen = _activeGenerator!.TokenCount();
-                        if (_activeGenerator.IsDone() && curLen > 1)
-                        {
-                            _activeGenerator.RewindTo(curLen - 1);
-                        }
-                        string delta = FormatDeltaUserTurn(_loadedModelId, userPrompt, includeClosingEnd: true);
-                        using var deltaSeq = _tokenizer!.Encode(delta);
-                        promptTokens = (int)deltaSeq[0].Length;
-                        _activeGenerator.AppendTokenSequences(deltaSeq);
-                        _activeKvTokens = (int)_activeGenerator.TokenCount();
-                        kvCacheHit = true;
-                    }
-                    catch
-                    {
-                        // If KV-cache append fails, rebuild cleanly
-                        ResetKvCache();
-                        canReuseKv = false;
-                        promptTokens = 0;
-                    }
-                }
-                else
-                {
-                    promptTokens = 0;
-                }
-
-                if (!canReuseKv)
-                {
-                    ResetKvCache();
-                    string fullPrompt = FormatChatPrompt(_loadedModelId, systemPrompt, userPrompt, history);
-                    using var sequences = _tokenizer!.Encode(fullPrompt);
-                    promptTokens = (int)sequences[0].Length;
-
-                    _activeParams = new GeneratorParams(_model!);
-                    _activeParams.SetSearchOption("max_length", 3584);
-                    _activeParams.SetSearchOption("temperature", 0.25);
-                    _activeParams.SetSearchOption("top_p", 0.9);
-                    _activeParams.SetSearchOption("repetition_penalty", 1.08);
-                    _activeParams.SetSearchOption("do_sample", true);
-
-                    _activeGenerator = new Generator(_model!, _activeParams);
-                    _activeGenerator.AppendTokenSequences(sequences);
-                    _activeThreadId = threadId;
-                    _activeSystemPrompt = systemPrompt;
-                    _activeKvTokens = promptTokens;
-                }
-
-                using var stream = _tokenizer!.CreateStream();
-                double ttftMs = 0;
-                int generatedTokens = 0;
-                bool hitEos = false;
-
                 try
                 {
+                    if (canReuseKv)
+                    {
+                        try
+                        {
+                            // Reset ORT GenAI's EOS done-flag while retaining the warm KV-cache
+                            ulong curLen = _activeGenerator!.TokenCount();
+                            if (_activeGenerator.IsDone() && curLen > 1)
+                            {
+                                _activeGenerator.RewindTo(curLen - 1);
+                            }
+                            string delta = FormatDeltaUserTurn(_loadedModelId, userPrompt, includeClosingEnd: true);
+                            using var deltaSeq = _tokenizer!.Encode(delta);
+                            promptTokens = (int)deltaSeq[0].Length;
+                            _activeGenerator.AppendTokenSequences(deltaSeq);
+                            _activeKvTokens = (int)_activeGenerator.TokenCount();
+                            kvCacheHit = true;
+                        }
+                        catch
+                        {
+                            // If KV-cache append fails, rebuild cleanly
+                            ResetKvCacheInternal();
+                            canReuseKv = false;
+                            promptTokens = 0;
+                        }
+                    }
+
+                    if (!canReuseKv)
+                    {
+                        ResetKvCacheInternal();
+                        string fullPrompt = FormatChatPrompt(_loadedModelId, systemPrompt, userPrompt, history);
+                        using var sequences = _tokenizer!.Encode(fullPrompt);
+                        promptTokens = (int)sequences[0].Length;
+
+                        _activeParams = new GeneratorParams(_model!);
+                        _activeParams.SetSearchOption("max_length", 3584);
+                        _activeParams.SetSearchOption("temperature", 0.25);
+                        _activeParams.SetSearchOption("top_p", 0.9);
+                        _activeParams.SetSearchOption("repetition_penalty", 1.08);
+                        _activeParams.SetSearchOption("do_sample", true);
+
+                        _activeGenerator = new Generator(_model!, _activeParams);
+                        _activeGenerator.AppendTokenSequences(sequences);
+                        _activeThreadId = threadId;
+                        _activeSystemPrompt = systemPrompt;
+                        _activeKvTokens = promptTokens;
+                    }
+
+                    using var stream = _tokenizer!.CreateStream();
+                    double ttftMs = 0;
+                    int generatedTokens = 0;
+
                     while (!_activeGenerator!.IsDone())
                     {
                         ct.ThrowIfCancellationRequested();
@@ -269,39 +297,36 @@ public sealed class LocalSlmEngine : IDisposable
                         if (generatedTokens >= maxNewTokens)
                             break;
                     }
-                    hitEos = _activeGenerator!.IsDone();
+
+                    _lastActivityUtc = DateTimeOffset.UtcNow;
+                    sw.Stop();
+                    double totalMs = sw.Elapsed.TotalMilliseconds;
+                    double decodeSec = Math.Max((totalMs - ttftMs) / 1000.0, 0.001);
+                    double tokPerSec = generatedTokens > 1
+                        ? (generatedTokens - 1) / decodeSec
+                        : generatedTokens / Math.Max(totalMs / 1000.0, 0.001);
+
+                    return new GenAiResult(
+                        sb.ToString().Trim(),
+                        _loadedModelId,
+                        _loadedProvider,
+                        promptTokens,
+                        generatedTokens,
+                        Math.Round(ttftMs, 2),
+                        Math.Round(totalMs, 2),
+                        Math.Round(tokPerSec, 2),
+                        kvCacheHit);
                 }
-                catch (OperationCanceledException)
+                catch
                 {
-                    ResetKvCache();
+                    ResetKvCacheInternal();
                     throw;
                 }
-
-                // If caller didn't supply a persistent threadId or generator reached terminal state, reset cleanly
-                if (string.IsNullOrWhiteSpace(threadId) || hitEos)
+                finally
                 {
-                    // Note: ORT GenAI sets IsDone() on EOS; for multi-turn reuse on next turn we re-check cleanly
-                    if (string.IsNullOrWhiteSpace(threadId)) ResetKvCache();
+                    if (!supportsContinuousKv || string.IsNullOrWhiteSpace(threadId))
+                        ResetKvCacheInternal();
                 }
-
-                _lastActivityUtc = DateTimeOffset.UtcNow;
-                sw.Stop();
-                double totalMs = sw.Elapsed.TotalMilliseconds;
-                double decodeSec = Math.Max((totalMs - ttftMs) / 1000.0, 0.001);
-                double tokPerSec = generatedTokens > 1
-                    ? (generatedTokens - 1) / decodeSec
-                    : generatedTokens / Math.Max(totalMs / 1000.0, 0.001);
-
-                return new GenAiResult(
-                    sb.ToString().Trim(),
-                    _loadedModelId,
-                    _loadedProvider,
-                    promptTokens,
-                    generatedTokens,
-                    Math.Round(ttftMs, 2),
-                    Math.Round(totalMs, 2),
-                    Math.Round(tokPerSec, 2),
-                    kvCacheHit);
             }, ct);
         }
         finally
@@ -310,60 +335,65 @@ public sealed class LocalSlmEngine : IDisposable
         }
     }
 
-    private static string FormatDeltaUserTurn(string modelId, string userPrompt, bool includeClosingEnd = false)
+    internal static string FormatDeltaUserTurn(string modelId, string userPrompt, bool includeClosingEnd = false)
     {
+        string safeUser = SanitizeChatControlTokens(userPrompt);
         bool isQwen3 = modelId.Contains("qwen3", StringComparison.OrdinalIgnoreCase);
         if (modelId.Contains("qwen", StringComparison.OrdinalIgnoreCase))
         {
-            bool wantThink = isQwen3 && userPrompt.Contains("/think", StringComparison.OrdinalIgnoreCase);
-            string cleanPrompt = wantThink ? userPrompt.Replace("/think", "", StringComparison.OrdinalIgnoreCase).Trim() : userPrompt;
+            bool wantThink = isQwen3 && safeUser.Contains("/think", StringComparison.OrdinalIgnoreCase);
+            string cleanPrompt = wantThink ? safeUser.Replace("/think", "", StringComparison.OrdinalIgnoreCase).Trim() : safeUser;
             string assistantPrefix = isQwen3 && !wantThink ? "<|im_start|>assistant\n<think>\n\n</think>\n\n" : "<|im_start|>assistant\n";
             return includeClosingEnd
                 ? $"<|im_end|>\n<|im_start|>user\n{cleanPrompt}<|im_end|>\n{assistantPrefix}"
                 : $"\n<|im_start|>user\n{cleanPrompt}<|im_end|>\n{assistantPrefix}";
         }
         return includeClosingEnd
-            ? $"<|end|><|user|>{userPrompt}<|end|><|assistant|>"
-            : $"<|user|>{userPrompt}<|end|><|assistant|>";
+            ? $"<|end|><|user|>{safeUser}<|end|><|assistant|>"
+            : $"<|user|>{safeUser}<|end|><|assistant|>";
     }
 
-    private static string FormatChatPrompt(
+    internal static string FormatChatPrompt(
         string modelId, string systemPrompt, string userPrompt, IReadOnlyList<ChatTurn>? history)
     {
+        string safeSystem = SanitizeChatControlTokens(systemPrompt);
+        string safeUser = SanitizeChatControlTokens(userPrompt);
         var sb = new StringBuilder();
         bool isQwen = modelId.Contains("qwen", StringComparison.OrdinalIgnoreCase);
         bool isQwen3 = modelId.Contains("qwen3", StringComparison.OrdinalIgnoreCase);
 
         if (isQwen)
         {
-            sb.Append($"<|im_start|>system\n{systemPrompt}<|im_end|>\n");
+            sb.Append($"<|im_start|>system\n{safeSystem}<|im_end|>\n");
             if (history != null)
             {
                 foreach (var turn in history.TakeLast(6))
                 {
                     string role = turn.Role.Equals("assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user";
-                    string content = turn.Content.Length > 700 ? turn.Content[..700] + "..." : turn.Content;
+                    string sanitizedTurn = SanitizeChatControlTokens(turn.Content);
+                    string content = sanitizedTurn.Length > 700 ? sanitizedTurn[..700] + "..." : sanitizedTurn;
                     sb.Append($"<|im_start|>{role}\n{content}<|im_end|>\n");
                 }
             }
-            bool wantThink = isQwen3 && userPrompt.Contains("/think", StringComparison.OrdinalIgnoreCase);
-            string cleanPrompt = wantThink ? userPrompt.Replace("/think", "", StringComparison.OrdinalIgnoreCase).Trim() : userPrompt;
+            bool wantThink = isQwen3 && safeUser.Contains("/think", StringComparison.OrdinalIgnoreCase);
+            string cleanPrompt = wantThink ? safeUser.Replace("/think", "", StringComparison.OrdinalIgnoreCase).Trim() : safeUser;
             string assistantPrefix = isQwen3 && !wantThink ? "<|im_start|>assistant\n<think>\n\n</think>\n\n" : "<|im_start|>assistant\n";
             sb.Append($"<|im_start|>user\n{cleanPrompt}<|im_end|>\n{assistantPrefix}");
             return sb.ToString();
         }
 
-        sb.Append($"<|system|>{systemPrompt}<|end|>");
+        sb.Append($"<|system|>{safeSystem}<|end|>");
         if (history != null)
         {
             foreach (var turn in history.TakeLast(6))
             {
                 string role = turn.Role.Equals("assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user";
-                string content = turn.Content.Length > 700 ? turn.Content[..700] + "..." : turn.Content;
+                string sanitizedTurn = SanitizeChatControlTokens(turn.Content);
+                string content = sanitizedTurn.Length > 700 ? sanitizedTurn[..700] + "..." : sanitizedTurn;
                 sb.Append($"<|{role}|>{content}<|end|>");
             }
         }
-        sb.Append($"<|user|>{userPrompt}<|end|><|assistant|>");
+        sb.Append($"<|user|>{safeUser}<|end|><|assistant|>");
         return sb.ToString();
     }
 
@@ -376,7 +406,7 @@ public sealed class LocalSlmEngine : IDisposable
     public bool TryReclaimVramIfIdleOrContended(HardwareSnapshot hw, TimeSpan idleTimeout, out string? reason)
     {
         reason = null;
-        if (!IsLoaded || !_loadedProvider.Contains("Dml", StringComparison.OrdinalIgnoreCase))
+        if (_disposed || !IsLoaded || !_loadedProvider.Contains("Dml", StringComparison.OrdinalIgnoreCase))
             return false;
 
         TimeSpan idle = IdleDuration;
@@ -407,6 +437,7 @@ public sealed class LocalSlmEngine : IDisposable
 
     public void Unload()
     {
+        if (_disposed) return;
         _gate.Wait();
         try { UnloadInternal(); }
         finally { _gate.Release(); }
@@ -414,7 +445,7 @@ public sealed class LocalSlmEngine : IDisposable
 
     private void UnloadInternal()
     {
-        ResetKvCache();
+        ResetKvCacheInternal();
         try { _tokenizer?.Dispose(); } catch { }
         try { _model?.Dispose(); } catch { }
         _tokenizer = null;
@@ -426,7 +457,18 @@ public sealed class LocalSlmEngine : IDisposable
 
     public void Dispose()
     {
-        UnloadInternal();
+        if (_disposed) return;
+        _gate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            UnloadInternal();
+        }
+        finally
+        {
+            _gate.Release();
+        }
         _gate.Dispose();
     }
 }

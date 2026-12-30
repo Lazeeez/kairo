@@ -56,7 +56,8 @@ public sealed class OnnxEmbeddingEngine
         int len = ids.Length;
         long[] mask = Enumerable.Repeat(1L, len).ToArray();
 
-        var (session, _) = _catalog.GetOrCreateSession("multilingual-e5-small-uint8", preferDirectMl: false);
+        using var lease = _catalog.AcquireSession("multilingual-e5-small-uint8", preferDirectMl: false);
+        var session = lease.Session;
         var inputs = new List<NamedOnnxValue>
         {
             NamedOnnxValue.CreateFromTensor("input_ids", new DenseTensor<long>(ids, [1, len])),
@@ -138,12 +139,17 @@ public sealed class LocalRagEngine : IDisposable
     private readonly IVectorStore _store;
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly HashSet<string> _watchedFolders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, object> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _sync = new();
+    private bool _disposed;
+    private static readonly HashSet<string> ExcludedFolders = new(StringComparer.OrdinalIgnoreCase)
+        { "bin", "obj", ".git", "node_modules" };
 
     public string BackendName => _store.BackendName;
     public bool IsEpzeroActive => _store.IsEpzeroActive;
-    public int IndexedChunkCount => _store.ChunkCount;
-    public IReadOnlyList<string> IndexedFiles => _store.ListSources().Select(s => s.SourceFile).ToList();
-    public IReadOnlyList<string> WatchedFolders => _watchedFolders.ToList();
+    public int IndexedChunkCount { get { lock (_sync) return _disposed ? 0 : _store.ChunkCount; } }
+    public IReadOnlyList<string> IndexedFiles { get { lock (_sync) return _disposed ? [] : _store.ListSources().Select(s => s.SourceFile).ToList(); } }
+    public IReadOnlyList<string> WatchedFolders { get { lock (_sync) return _watchedFolders.ToList(); } }
     public bool EmbedderAvailable => _embedder.IsAvailable;
     public event Action<string>? OnAutoReindexed;
 
@@ -174,10 +180,29 @@ public sealed class LocalRagEngine : IDisposable
         _store = selected ?? new InMemorySimdVectorStore(dir, fallbackReason);
     }
 
-    public VectorStoreHealth GetStoreHealth() => _store.GetHealth();
-    public IReadOnlyList<RagSourceInfo> ListSources() => _store.ListSources();
-    public int RemoveSource(string sourceFile) => _store.RemoveSource(sourceFile);
-    public double MaintainAndCheckpoint() => _store.MaintainAndCheckpoint();
+    public VectorStoreHealth GetStoreHealth()
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _store.GetHealth();
+        }
+    }
+
+    public IReadOnlyList<RagSourceInfo> ListSources()
+    {
+        lock (_sync) return _disposed ? [] : _store.ListSources();
+    }
+
+    public int RemoveSource(string sourceFile)
+    {
+        lock (_sync) return _disposed ? 0 : _store.RemoveSource(sourceFile);
+    }
+
+    public double MaintainAndCheckpoint()
+    {
+        lock (_sync) return _disposed ? 0 : _store.MaintainAndCheckpoint();
+    }
 
     public (int FilesAdded, int ChunksAdded, double ElapsedMs) IngestPaths(IEnumerable<string> paths, int maxFiles = 40)
     {
@@ -188,59 +213,60 @@ public sealed class LocalRagEngine : IDisposable
     public (int FilesAdded, int FilesSkippedUnchanged, int ChunksAdded, double ElapsedMs) IngestPathsDetailed(
         IEnumerable<string> paths, int maxFiles = 40)
     {
-        var sw = Stopwatch.StartNew();
-        var files = new List<string>();
-        foreach (string p in paths)
+        lock (_sync)
         {
-            if (File.Exists(p)) files.Add(p);
-            else if (Directory.Exists(p))
+            if (_disposed) return (0, 0, 0, 0);
+            var sw = Stopwatch.StartNew();
+            var files = new List<string>();
+            foreach (string p in paths)
             {
-                WatchFolder(p);
-                foreach (string f in Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories))
+                if (File.Exists(p)) files.Add(p);
+                else if (Directory.Exists(p))
                 {
-                    if (f.Contains("\\bin\\") || f.Contains("\\obj\\") || f.Contains("\\.git\\") || f.Contains("\\node_modules\\"))
-                        continue;
-                    string ext = Path.GetExtension(f);
-                    if (ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase) || SupportedTextExts.Contains(ext))
+                    WatchFolder(p);
+                    foreach (string f in EnumerateDocuments(p))
+                    {
                         files.Add(f);
-                    if (files.Count >= maxFiles) break;
+                        if (files.Count >= maxFiles) break;
+                    }
                 }
             }
-        }
 
-        int filesAdded = 0, filesSkipped = 0, chunksAdded = 0;
-        foreach (string file in files.Take(maxFiles))
-        {
-            string? content = ExtractFileText(file);
-            if (string.IsNullOrWhiteSpace(content)) continue;
-
-            string fullPath = Path.GetFullPath(file);
-            string hash = ComputeSha256(content);
-            // Read the list again for every file: earlier files in this batch, and other Kairo
-            // processes, may have claimed names in the meantime.
-            var sources = _store.ListSources();
-            string key = ResolveSourceKey(sources, fullPath, "doc", hash);
-            var current = sources.FirstOrDefault(s => s.SourceFile.Equals(key, StringComparison.OrdinalIgnoreCase));
-            if (current != null && SamePath(current.SourcePath, fullPath) &&
-                current.Sha256.Equals(hash, StringComparison.OrdinalIgnoreCase))
+            int filesAdded = 0, filesSkipped = 0, chunksAdded = 0;
+            foreach (string file in files.Take(maxFiles))
             {
-                filesSkipped++;
-                continue;
+                string? content = ExtractFileText(file);
+                if (string.IsNullOrWhiteSpace(content)) continue;
+
+                string fullPath = Path.GetFullPath(file);
+                string hash = ComputeSha256(content);
+                var pieces = SplitIntoChunks(content, chunkSize: 650, overlap: 100);
+                // Read the list again for every file: earlier files in this batch, and other Kairo
+                // processes, may have claimed names in the meantime.
+                var sources = _store.ListSources();
+                string key = ResolveSourceKey(sources, fullPath, "doc", hash);
+                var current = sources.FirstOrDefault(s => s.SourceFile.Equals(key, StringComparison.OrdinalIgnoreCase));
+                if (current != null && SamePath(current.SourcePath, fullPath) &&
+                    current.Sha256.Equals(hash, StringComparison.OrdinalIgnoreCase) && current.ChunkCount == pieces.Count)
+                {
+                    filesSkipped++;
+                    continue;
+                }
+
+                var payloads = BuildChunkPayloads(pieces);
+                if (payloads.Count == 0) continue;
+
+                var (added, _) = _store.UpsertSource(key, fullPath, "doc", hash, payloads);
+                if (added > 0)
+                {
+                    filesAdded++;
+                    chunksAdded += added;
+                }
             }
 
-            var payloads = BuildChunkPayloads(content);
-            if (payloads.Count == 0) continue;
-
-            var (added, _) = _store.UpsertSource(key, fullPath, "doc", hash, payloads);
-            if (added > 0)
-            {
-                filesAdded++;
-                chunksAdded += added;
-            }
+            sw.Stop();
+            return (filesAdded, filesSkipped, chunksAdded, Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
-
-        sw.Stop();
-        return (filesAdded, filesSkipped, chunksAdded, Math.Round(sw.Elapsed.TotalMilliseconds, 1));
     }
 
     /// <summary>
@@ -294,95 +320,161 @@ public sealed class LocalRagEngine : IDisposable
         if (string.IsNullOrWhiteSpace(transcriptText) || !_embedder.IsAvailable)
             return (0, 0);
 
-        var sw = Stopwatch.StartNew();
-        string safeName = string.IsNullOrWhiteSpace(meetingTitle)
-            ? $"meeting-{DateTime.Now:yyyyMMdd-HHmm}.md"
-            : meetingTitle;
-        string hash = ComputeSha256(transcriptText);
-        var payloads = BuildChunkPayloads(transcriptText);
-        if (payloads.Count == 0) return (0, 0);
+        lock (_sync)
+        {
+            if (_disposed) return (0, 0);
+            var sw = Stopwatch.StartNew();
+            string safeName = string.IsNullOrWhiteSpace(meetingTitle)
+                ? $"meeting-{DateTime.Now:yyyyMMdd-HHmm}.md"
+                : meetingTitle;
+            string hash = ComputeSha256(transcriptText);
+            var payloads = BuildChunkPayloads(SplitIntoChunks(transcriptText, chunkSize: 650, overlap: 100));
+            if (payloads.Count == 0) return (0, 0);
 
-        string key = ResolveSourceKey(_store.ListSources(), safeName, "meeting", hash);
-        var (added, _) = _store.UpsertSource(key, safeName, "meeting", hash, payloads);
-        sw.Stop();
-        return (added, Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            string key = ResolveSourceKey(_store.ListSources(), safeName, "meeting", hash);
+            var (added, _) = _store.UpsertSource(key, safeName, "meeting", hash, payloads);
+            sw.Stop();
+            return (added, Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+        }
+    }
+
+    private static bool IsDocument(string path) =>
+        Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase) ||
+        SupportedTextExts.Contains(Path.GetExtension(path));
+
+    private static IEnumerable<string> EnumerateDocuments(string folder)
+    {
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
+        foreach (var file in Directory.EnumerateFiles(folder, "*", options))
+            if (IsDocument(file)) yield return file;
+        foreach (var subdir in Directory.EnumerateDirectories(folder, "*", options))
+            if (!ExcludedFolders.Contains(Path.GetFileName(subdir)))
+                foreach (var file in EnumerateDocuments(subdir)) yield return file;
     }
 
     public void WatchFolder(string folderPath)
     {
         if (!Directory.Exists(folderPath)) return;
         string full = Path.GetFullPath(folderPath);
-        if (!_watchedFolders.Add(full)) return;
+        string? errorMessage = null;
 
-        try
+        lock (_sync)
         {
-            var watcher = new FileSystemWatcher(full)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
-                EnableRaisingEvents = true
-            };
-            FileSystemEventHandler handler = (_, e) =>
-            {
-                string ext = Path.GetExtension(e.FullPath);
-                if (!ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase) && !SupportedTextExts.Contains(ext))
-                    return;
-                if (e.FullPath.Contains("\\bin\\") || e.FullPath.Contains("\\obj\\") || e.FullPath.Contains("\\.git\\"))
-                    return;
+            if (_disposed) return;
+            if (!_watchedFolders.Add(full)) return;
+            FileSystemWatcher? watcher = null;
 
-                Task.Run(async () =>
+            try
+            {
+                watcher = new FileSystemWatcher(full)
                 {
-                    await Task.Delay(350); // debounce rapid editor saves
-                    try
-                    {
-                        var (added, _, chunks, _) = IngestPathsDetailed([e.FullPath], maxFiles: 1);
-                        if (added > 0)
-                            OnAutoReindexed?.Invoke($"Auto-reindexed {Path.GetFileName(e.FullPath)} ({chunks} chunks)");
-                    }
-                    catch (Exception ex)
-                    {
-                        OnAutoReindexed?.Invoke($"Could not reindex {Path.GetFileName(e.FullPath)}: {ex.Message}");
-                    }
-                });
-            };
-            watcher.Changed += handler;
-            watcher.Created += handler;
-            _watchers.Add(watcher);
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size
+                };
+                FileSystemEventHandler handler = (_, e) =>
+                {
+                    if (!IsDocument(e.FullPath)) return;
+                    var relative = Path.GetRelativePath(full, e.FullPath);
+                    if (relative.Split(Path.DirectorySeparatorChar).Any(ExcludedFolders.Contains)) return;
+                    _ = ReindexAfterSaveAsync(e.FullPath);
+                };
+                watcher.Changed += handler;
+                watcher.Created += handler;
+                watcher.Renamed += (_, e) => handler(watcher, e);
+                watcher.Error += (_, e) =>
+                {
+                    string err = e.GetException()?.Message ?? "unknown watcher error";
+                    OnAutoReindexed?.Invoke($"Folder watcher error for {full}: {err}");
+                };
+                watcher.EnableRaisingEvents = true;
+                _watchers.Add(watcher);
+            }
+            catch (Exception ex)
+            {
+                watcher?.Dispose();
+                _watchedFolders.Remove(full);
+                errorMessage = $"Could not watch {full}: {ex.Message}";
+            }
         }
-        catch { }
+
+        if (errorMessage != null)
+            OnAutoReindexed?.Invoke(errorMessage);
+    }
+
+    private async Task ReindexAfterSaveAsync(string path)
+    {
+        var ticket = new object();
+        lock (_pending)
+        {
+            if (_disposed) return;
+            _pending[path] = ticket;
+        }
+        await Task.Delay(350).ConfigureAwait(false);
+        string? message = null;
+        lock (_sync)
+        {
+            lock (_pending)
+            {
+                if (_disposed) return;
+                if (!_pending.TryGetValue(path, out var latest) || latest != ticket) return;
+                _pending.Remove(path);
+            }
+            if (!File.Exists(path)) return;
+            try
+            {
+                var (added, _, chunks, _) = IngestPathsDetailed([path], maxFiles: 1);
+                if (added > 0) message = $"Auto-reindexed {Path.GetFileName(path)} ({chunks} chunks)";
+            }
+            catch (Exception ex)
+            {
+                message = $"Could not reindex {Path.GetFileName(path)}: {ex.Message}";
+            }
+        }
+        if (message != null) OnAutoReindexed?.Invoke(message);
     }
 
     public (IReadOnlyList<RagSearchHit> Hits, double SearchMs) Query(
         string question, int topK = 3, double minSimilarity = 0.815, string mode = "hybrid", string? sourceTypeFilter = null)
     {
-        if (_store.ChunkCount == 0 || !_embedder.IsAvailable || string.IsNullOrWhiteSpace(question))
+        if (!_embedder.IsAvailable || string.IsNullOrWhiteSpace(question))
             return ([], 0);
 
-        var sw = Stopwatch.StartNew();
-        var (qEmb, _) = _embedder.Embed(question, isQuery: true);
-        if (qEmb.Length == 0) return ([], 0);
+        lock (_sync)
+        {
+            if (_disposed || _store.ChunkCount == 0)
+                return ([], 0);
 
-        var (rawHits, _, _) = _store.Search(qEmb, question, topK: Math.Max(topK * 2, 6), mode: mode, sourceTypeFilter: sourceTypeFilter);
-        // Multilingual E5-Small embeddings are anisotropic (unrelated pairs ~0.74-0.80, matches >=0.815).
-        // The gate removes most unrelated chunks, not all: with only a few documents indexed, unrelated
-        // questions have been seen to score 0.81-0.83.
-        var filtered = rawHits
-            .Where(h => h.Similarity >= minSimilarity || (h.RrfScore >= 0.032 && h.Similarity >= 0.805))
-            .Take(topK)
-            .ToList();
+            var sw = Stopwatch.StartNew();
+            var (qEmb, _) = _embedder.Embed(question, isQuery: true);
+            if (qEmb.Length == 0) return ([], 0);
 
-        sw.Stop();
-        return (filtered, Math.Round(sw.Elapsed.TotalMilliseconds, 2));
+            var (rawHits, _, _) = _store.Search(qEmb, question, topK: Math.Max(topK * 2, 6), mode: mode, sourceTypeFilter: sourceTypeFilter);
+            // Multilingual E5-Small embeddings are anisotropic (unrelated pairs ~0.74-0.80, matches >=0.815).
+            // The gate removes most unrelated chunks, not all: with only a few documents indexed, unrelated
+            // questions have been seen to score 0.81-0.83.
+            var filtered = rawHits
+                .Where(h => h.Similarity >= minSimilarity || (h.RrfScore >= 0.032 && h.Similarity >= 0.805))
+                .Take(topK)
+                .ToList();
+
+            sw.Stop();
+            return (filtered, Math.Round(sw.Elapsed.TotalMilliseconds, 2));
+        }
     }
 
-    public void Clear() => _store.Clear();
-
-    private List<RagChunkPayload> BuildChunkPayloads(string content)
+    public void Clear()
     {
-        var pieces = SplitIntoChunks(content, chunkSize: 650, overlap: 100);
+        lock (_sync)
+        {
+            if (!_disposed) _store.Clear();
+        }
+    }
+
+    private List<RagChunkPayload> BuildChunkPayloads(IEnumerable<string> pieces)
+    {
         var payloads = new List<RagChunkPayload>();
         int idx = 0;
-        foreach (string piece in pieces.Take(40))
+        foreach (string piece in pieces)
         {
             var (emb, _) = _embedder.Embed(piece, isQuery: false);
             if (emb.Length == 0) continue;
@@ -397,29 +489,42 @@ public sealed class LocalRagEngine : IDisposable
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    private static string? ExtractFileText(string path)
+    internal static string? ExtractFileText(string path)
     {
-        try
+        string ext = Path.GetExtension(path);
+        if (!ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase) && !SupportedTextExts.Contains(ext))
+            return null;
+
+        for (int attempt = 0; attempt < 4; attempt++)
         {
-            string ext = Path.GetExtension(path);
-            if (ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                var sb = new StringBuilder();
-                using var doc = PdfDocument.Open(path);
-                foreach (var page in doc.GetPages())
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
                 {
-                    sb.AppendLine(page.Text);
-                    if (sb.Length > 40000) break;
+                    var sb = new StringBuilder();
+                    using var doc = PdfDocument.Open(fs);
+                    foreach (var page in doc.GetPages())
+                    {
+                        sb.AppendLine(page.Text);
+                        if (sb.Length > 40000) break;
+                    }
+                    return sb.ToString(0, Math.Min(sb.Length, 40000));
                 }
-                return sb.ToString();
+
+                using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                var buffer = new char[40000];
+                return new string(buffer, 0, reader.ReadBlock(buffer, 0, buffer.Length));
             }
-            if (SupportedTextExts.Contains(ext))
+            catch (IOException) when (attempt < 3)
             {
-                string text = File.ReadAllText(path, Encoding.UTF8);
-                return text.Length > 40000 ? text[..40000] : text;
+                Thread.Sleep(40 * (attempt + 1));
+            }
+            catch
+            {
+                return null;
             }
         }
-        catch { }
         return null;
     }
 
@@ -441,11 +546,21 @@ public sealed class LocalRagEngine : IDisposable
 
     public void Dispose()
     {
-        foreach (var w in _watchers)
+        lock (_pending)
         {
-            try { w.EnableRaisingEvents = false; w.Dispose(); } catch { }
+            if (_disposed) return;
+            _disposed = true;
+            _pending.Clear();
         }
-        _watchers.Clear();
-        _store.Dispose();
+        lock (_sync)
+        {
+            foreach (var w in _watchers)
+            {
+                try { w.EnableRaisingEvents = false; w.Dispose(); } catch { }
+            }
+            _watchers.Clear();
+            _watchedFolders.Clear();
+            _store.Dispose();
+        }
     }
 }

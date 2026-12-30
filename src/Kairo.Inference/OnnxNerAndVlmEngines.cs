@@ -73,77 +73,106 @@ public sealed class OnnxNerPiiEngine
         if (!IsAvailable || string.IsNullOrWhiteSpace(text))
             return ([], 0);
 
-        var (ids, tokens) = WordPieceEncode(text, maxSeqLen);
-        int len = ids.Length;
-        var mask = Enumerable.Repeat(1L, len).ToArray();
-        var typeIds = new long[len];
+        var (allIds, allTokens) = WordPieceEncodeAll(text);
+        if (allIds.Count == 0)
+            return ([], 0);
 
-        var (session, _) = _catalog.GetOrCreateSession("mbert-ner-uint8", preferDirectMl: false);
-        var inputs = new List<NamedOnnxValue>
-        {
-            NamedOnnxValue.CreateFromTensor("input_ids", new DenseTensor<long>(ids, [1, len])),
-            NamedOnnxValue.CreateFromTensor("attention_mask", new DenseTensor<long>(mask, [1, len])),
-            NamedOnnxValue.CreateFromTensor("token_type_ids", new DenseTensor<long>(typeIds, [1, len]))
-        };
+        int contentLimit = Math.Max(16, maxSeqLen - 2);
+        int overlap = Math.Min(16, contentLimit / 4);
+        int stride = Math.Max(1, contentLimit - overlap);
 
-        var sw = Stopwatch.StartNew();
-        using var outputs = session.Run(inputs);
-        sw.Stop();
-
-        var logits = outputs[0].AsEnumerable<float>().ToArray();
-        int numClasses = Math.Max(1, logits.Length / len);
+        using var lease = _catalog.AcquireSession("mbert-ner-uint8", preferDirectMl: false);
+        var session = lease.Session;
 
         var entities = new List<string>();
-        string? curType = null;
-        var curText = new StringBuilder();
+        var sw = Stopwatch.StartNew();
 
-        for (int i = 1; i < len - 1; i++) // skip [CLS] and [SEP]
+        const int maxWindows = 64;
+        int windowCount = 0;
+        for (int start = 0; start < allIds.Count && windowCount < maxWindows; start += stride, windowCount++)
         {
-            int bestCls = 0;
-            float bestVal = float.NegativeInfinity;
-            int offset = i * numClasses;
-            for (int c = 0; c < numClasses; c++)
+            int count = Math.Min(contentLimit, allIds.Count - start);
+            int len = count + 2;
+            var ids = new long[len];
+            var tokens = new string[len];
+            ids[0] = _clsId;
+            tokens[0] = "[CLS]";
+            for (int j = 0; j < count; j++)
             {
-                if (logits[offset + c] > bestVal) { bestVal = logits[offset + c]; bestCls = c; }
+                ids[j + 1] = allIds[start + j];
+                tokens[j + 1] = allTokens[start + j];
             }
+            ids[len - 1] = _sepId;
+            tokens[len - 1] = "[SEP]";
 
-            string label = _id2Label.TryGetValue(bestCls, out var lbl) ? lbl : "O";
-            if (label == "O")
-            {
-                FlushEntity(entities, ref curType, curText);
-                continue;
-            }
+            var mask = Enumerable.Repeat(1L, len).ToArray();
+            var typeIds = new long[len];
 
-            string entityType = label.Length > 2 && label[1] == '-' ? label[2..] : label;
-            bool isStart = label.StartsWith("B-", StringComparison.Ordinal) || curType != entityType;
-            if (isStart)
+            var inputs = new List<NamedOnnxValue>
             {
-                FlushEntity(entities, ref curType, curText);
-                curType = entityType;
-            }
+                NamedOnnxValue.CreateFromTensor("input_ids", new DenseTensor<long>(ids, [1, len])),
+                NamedOnnxValue.CreateFromTensor("attention_mask", new DenseTensor<long>(mask, [1, len])),
+                NamedOnnxValue.CreateFromTensor("token_type_ids", new DenseTensor<long>(typeIds, [1, len]))
+            };
 
-            string tok = tokens[i];
-            if (tok.StartsWith("##", StringComparison.Ordinal))
-                curText.Append(tok[2..]);
-            else
+            using var outputs = session.Run(inputs);
+            var logits = outputs[0].AsEnumerable<float>().ToArray();
+            int numClasses = Math.Max(1, logits.Length / len);
+
+            string? curType = null;
+            var curText = new StringBuilder();
+
+            for (int i = 1; i < len - 1; i++) // skip [CLS] and [SEP]
             {
-                if (curText.Length > 0 && IsAscii(tok[0])) curText.Append(' ');
-                curText.Append(tok);
+                int bestCls = 0;
+                float bestVal = float.NegativeInfinity;
+                int offset = i * numClasses;
+                for (int c = 0; c < numClasses; c++)
+                {
+                    if (logits[offset + c] > bestVal) { bestVal = logits[offset + c]; bestCls = c; }
+                }
+
+                string label = _id2Label.TryGetValue(bestCls, out var lbl) ? lbl : "O";
+                if (label == "O")
+                {
+                    FlushEntity(entities, ref curType, curText);
+                    continue;
+                }
+
+                string entityType = label.Length > 2 && label[1] == '-' ? label[2..] : label;
+                bool isStart = label.StartsWith("B-", StringComparison.Ordinal) || curType != entityType;
+                if (isStart)
+                {
+                    FlushEntity(entities, ref curType, curText);
+                    curType = entityType;
+                }
+
+                string tok = tokens[i];
+                if (tok.StartsWith("##", StringComparison.Ordinal))
+                    curText.Append(tok[2..]);
+                else
+                {
+                    if (curText.Length > 0 && IsAscii(tok[0])) curText.Append(' ');
+                    curText.Append(tok);
+                }
             }
+            FlushEntity(entities, ref curType, curText);
+
+            if (start + count >= allIds.Count)
+                break;
         }
-        FlushEntity(entities, ref curType, curText);
 
+        sw.Stop();
         return (entities.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), Math.Round(sw.Elapsed.TotalMilliseconds, 2));
     }
 
-    private (long[] Ids, List<string> Tokens) WordPieceEncode(string text, int maxLen)
+    private (List<long> Ids, List<string> Tokens) WordPieceEncodeAll(string text)
     {
-        var ids = new List<long> { _clsId };
-        var toks = new List<string> { "[CLS]" };
+        var ids = new List<long>();
+        var toks = new List<string>();
 
         foreach (Match m in BasicTokRegex.Matches(text))
         {
-            if (ids.Count >= maxLen - 1) break;
             string word = m.Value;
             if (_vocab.TryGetValue(word, out int exact))
             {
@@ -153,7 +182,7 @@ public sealed class OnnxNerPiiEngine
 
             // Greedy longest-prefix WordPiece split
             int start = 0;
-            while (start < word.Length && ids.Count < maxLen - 1)
+            while (start < word.Length)
             {
                 int end = word.Length;
                 int matchedId = -1;
@@ -178,8 +207,7 @@ public sealed class OnnxNerPiiEngine
             }
         }
 
-        ids.Add(_sepId); toks.Add("[SEP]");
-        return (ids.ToArray(), toks);
+        return (ids, toks);
     }
 
     private static void FlushEntity(List<string> list, ref string? curType, StringBuilder sb)
@@ -228,18 +256,25 @@ public sealed class ViTGpt2VlmEngine : IVisionLanguageEngine
         }
     }
 
+    private static readonly float[] VitMean = [0.5f, 0.5f, 0.5f];
+    private static readonly float[] VitStd = [0.5f, 0.5f, 0.5f];
+
     public (string Caption, double LatencyMs, string Provider) GenerateCaption(float[] rgb224x224Nchw, int maxTokens = 20)
     {
         if (!IsAvailable || rgb224x224Nchw.Length != 3 * 224 * 224)
             return (string.Empty, 0, "none");
 
-        var (encSession, ep) = _catalog.GetOrCreateSession("vit-gpt2-encoder-q8", preferDirectMl: false);
-        var (decSession, _) = _catalog.GetOrCreateSession("vit-gpt2-decoder-q8", preferDirectMl: false);
+        using var encLease = _catalog.AcquireSession("vit-gpt2-encoder-q8", preferDirectMl: false);
+        using var decLease = _catalog.AcquireSession("vit-gpt2-decoder-q8", preferDirectMl: false);
+        var encSession = encLease.Session;
+        var decSession = decLease.Session;
+        string ep = encLease.ActualEp;
 
         var sw = Stopwatch.StartNew();
 
-        // 1. Encode image [1, 3, 224, 224] -> [1, 197, 768]
-        var imgTensor = new DenseTensor<float>(rgb224x224Nchw, [1, 3, 224, 224]);
+        // 1. Encode image [1, 3, 224, 224] -> [1, 197, 768] using ViT-GPT2 normalization (mean=0.5, std=0.5)
+        float[] normalized = VisionNormalization.NormalizeIfUnitRange(rgb224x224Nchw, VitMean, VitStd);
+        var imgTensor = new DenseTensor<float>(normalized, [1, 3, 224, 224]);
         using var encOut = encSession.Run([NamedOnnxValue.CreateFromTensor("pixel_values", imgTensor)]);
         var hiddenTensor = encOut[0].AsTensor<float>().Clone();
 

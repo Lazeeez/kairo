@@ -145,10 +145,12 @@ def test_lost_or_corrupt_sidecar_is_rebuilt(spawn, tmp_path):
     assert w.upsert("a.md", 4)["ok"] and w.upsert("b.md", 3)["ok"]
     w.stop()
     sidecar = tmp_path / "store" / "_kairo_sources.json"
-    for damage in (lambda: sidecar.write_text("", encoding="utf-8"), sidecar.unlink):
+    for damage in (lambda: sidecar.write_text("", encoding="utf-8"),
+                   lambda: sidecar.write_text('{"a.md": {}}', encoding="utf-8"), sidecar.unlink):
         damage()
         w = spawn()
-        w.call("health")
+        assert w.call("count")["chunk_count"] == 7
+        assert json.loads(sidecar.read_text(encoding="utf-8"))["a.md"]["chunk_count"] == 4
         assert {s["source_file"]: s["chunk_count"] for s in w.call("list_sources")["sources"]} == {"a.md": 4, "b.md": 3}
         assert w.call("remove_source", source_file="a.md")["removed"] == 4
         assert w.upsert("a.md", 4)["ok"]
@@ -193,3 +195,50 @@ def test_handoff_is_quick(spawn):
     t0 = time.perf_counter()
     assert b.call("health")["chunk_count"] == 20
     assert time.perf_counter() - t0 < 5
+
+
+def test_case_insensitive_upsert_and_remove_source(spawn):
+    w = spawn()
+    assert w.upsert("README.md", 4, text="alphaold")["ok"]
+    assert w.call("health")["chunk_count"] == 4
+
+    # Updating with different casing must replace the existing entry without leaving stale chunks or duplicates.
+    assert w.upsert("readme.md", 2, text="betanew")["ok"]
+    assert w.call("health")["chunk_count"] == 2
+    sources = w.call("list_sources")["sources"]
+    assert len(sources) == 1
+    assert sources[0]["source_file"] == "readme.md"
+    assert w.call("search", query_text="alphaold", mode="keyword", top_k=5)["hits"] == []
+
+    # Removing with any casing must remove the source completely.
+    assert w.call("remove_source", source_file="README.MD")["removed"] == 2
+    assert w.call("health")["chunk_count"] == 0
+    assert w.call("list_sources")["sources"] == []
+
+
+def test_read_sources_rejects_bool_chunk_count_and_non_string_fields(spawn, tmp_path):
+    w = spawn()
+    assert w.upsert("a.md", 1)["ok"]
+    w.stop()
+    sidecar = tmp_path / "store" / "_kairo_sources.json"
+
+    bad_payloads = [
+        # bool True == 1 in Python, must be rejected and rebuilt
+        {"a.md": {"source_file": "a.md", "source_path": "C:/a.md", "source_type": "doc",
+                  "sha256": "0", "chunk_count": True, "doc_ids": ["a.md#0"], "indexed_utc": ""}},
+        # non-string metadata fields must be rejected and rebuilt
+        {"a.md": {"source_file": "a.md", "source_path": 12345, "source_type": "doc",
+                  "sha256": "0", "chunk_count": 1, "doc_ids": ["a.md#0"], "indexed_utc": ""}},
+        {"a.md": {"source_file": "a.md", "source_path": "C:/a.md", "source_type": "doc",
+                  "sha256": None, "chunk_count": 1, "doc_ids": ["a.md#0"], "indexed_utc": ""}},
+    ]
+
+    for payload in bad_payloads:
+        sidecar.write_text(json.dumps(payload), encoding="utf-8")
+        w2 = spawn()
+        assert w2.call("count")["chunk_count"] == 1
+        rebuilt = json.loads(sidecar.read_text(encoding="utf-8"))
+        assert type(rebuilt["a.md"]["chunk_count"]) is int
+        assert isinstance(rebuilt["a.md"]["source_path"], str)
+        assert isinstance(rebuilt["a.md"]["sha256"], str)
+        w2.stop()

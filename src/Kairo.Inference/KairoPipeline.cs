@@ -23,7 +23,6 @@ public sealed class KairoPipeline : IDisposable
     private readonly OnnxEmbeddingEngine _embedder;
     private readonly IntentClassifier _intents;
     private readonly LocalRagEngine _rag;
-    private readonly SiliconEpRouter _epRouter;
     private readonly CloudLlmClient _cloud;
     private readonly PrivacyGuard _privacy;
     private readonly HybridRouter _router;
@@ -41,7 +40,6 @@ public sealed class KairoPipeline : IDisposable
     public OnnxEmbeddingEngine Embedder => _embedder;
     public IntentClassifier Intents => _intents;
     public LocalRagEngine Rag => _rag;
-    public SiliconEpRouter EpRouter => _epRouter;
     public HardwareProbeService Hardware => _hardware;
     public TelemetryAndDiagnostics Telemetry => _telemetry;
 
@@ -59,7 +57,6 @@ public sealed class KairoPipeline : IDisposable
         _embedder = new OnnxEmbeddingEngine(_catalog);
         _intents = new IntentClassifier(_embedder);
         _rag = new LocalRagEngine(_embedder);
-        _epRouter = new SiliconEpRouter();
         _cloud = new CloudLlmClient();
         _privacy = new PrivacyGuard();
         _router = new HybridRouter();
@@ -182,12 +179,9 @@ public sealed class KairoPipeline : IDisposable
         {
             try
             {
-                if (_rag.IndexedChunkCount > 0)
-                {
-                    var (hits, ragMs) = _rag.Query(request.Prompt, topK: 3);
-                    ragHits = hits;
-                    helperMs += ragMs;
-                }
+                var (hits, ragMs) = _rag.Query(request.Prompt, topK: 3);
+                ragHits = hits;
+                helperMs += ragMs;
             }
             catch (VectorStoreException ex)
             {
@@ -204,12 +198,15 @@ public sealed class KairoPipeline : IDisposable
             };
         }
 
-        // Pass warm CurrentlyLoadedModelId into HybridRouter for sticky-tier hysteresis
+        // Pass warm CurrentlyLoadedModelId into HybridRouter for sticky-tier hysteresis when resident in GPU VRAM
+        string? residentDmlModel = _slm.IsLoaded && _slm.LoadedProvider.Contains("Dml", StringComparison.OrdinalIgnoreCase)
+            ? _slm.LoadedModelId
+            : null;
         var effectiveReq = request with
         {
             Options = (request.Options ?? new RoutingOptions()) with
             {
-                CurrentlyLoadedModelId = request.Options?.CurrentlyLoadedModelId ?? (_slm.IsLoaded ? _slm.LoadedModelId : null)
+                CurrentlyLoadedModelId = request.Options?.CurrentlyLoadedModelId ?? residentDmlModel
             }
         };
         var routing = _router.Decide(effectiveReq, hw, privacy, complexity, intent);
@@ -237,14 +234,19 @@ public sealed class KairoPipeline : IDisposable
             try
             {
                 var cloudSw = Stopwatch.StartNew();
+                string safeCloudPrompt = _privacy.Assess(userPrompt, strictLocalOnly: false).RedactedPrompt;
+                IReadOnlyList<ChatTurn>? safeHistory = request.ConversationHistory?
+                    .Select(t => new ChatTurn(t.Role, _privacy.Assess(t.Content, strictLocalOnly: false).RedactedPrompt))
+                    .ToList();
                 answer = await _cloud.CompleteAsync(
                     request.Options.CloudEndpointUrl!,
                     request.Options.CloudApiKey!,
                     request.Options.CloudModelName ?? "gpt-4o-mini",
                     systemPrompt,
-                    privacy.RedactedPrompt,
+                    safeCloudPrompt,
                     request.MaxTokens,
-                    ct);
+                    ct,
+                    safeHistory);
                 cloudSw.Stop();
                 ttftMs = cloudSw.Elapsed.TotalMilliseconds;
                 genTokens = Math.Max(1, answer.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length);
@@ -252,7 +254,7 @@ public sealed class KairoPipeline : IDisposable
                 usedCloud = true;
                 onToken?.Invoke(answer);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 routing = routing with
                 {

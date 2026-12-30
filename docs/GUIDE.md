@@ -55,7 +55,9 @@ Nothing joins the call. Tell the other people that you are recording, and check 
 ## Your documents
 
 Drop PDFs, Markdown, code or folders onto Kairo. It skips files that have not changed and watches folders for new
-versions. The Knowledge Base window lists what is indexed and lets you try a search by meaning, by keyword or both.
+versions, including saves that replace a file by renaming it. Kairo reads up to 40,000 characters per document.
+Folder scans skip `bin`, `obj`, `.git` and `node_modules`. The Knowledge Base window lists what is indexed and
+lets you try a search by meaning, by keyword or both.
 
 Questions that match your documents are always answered on the PC. The index is stored
 [without encryption](PRIVACY_SECURITY.md#3-known-limits) in `%LOCALAPPDATA%\Kairo`.

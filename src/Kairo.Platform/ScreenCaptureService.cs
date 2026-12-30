@@ -16,9 +16,6 @@ public sealed class ScreenCaptureService
     private const int SmCxVirtualScreen = 78;
     private const int SmCyVirtualScreen = 79;
 
-    private static readonly float[] Mean = [0.485f, 0.456f, 0.406f];
-    private static readonly float[] Std = [0.229f, 0.224f, 0.225f];
-
     public (byte[] FullPng, float[] VisionTensorNchw, string Summary) CaptureRegion(Rectangle region)
     {
         int w = Math.Max(16, region.Width);
@@ -39,7 +36,7 @@ public sealed class ScreenCaptureService
             int y = GetSystemMetrics(SmYVirtualScreen);
             int w = Math.Max(320, GetSystemMetrics(SmCxVirtualScreen));
             int h = Math.Max(240, GetSystemMetrics(SmCyVirtualScreen));
-            return CaptureRegion(new Rectangle(x, y, Math.Min(w, 1920), Math.Min(h, 1080)));
+            return CaptureRegion(new Rectangle(x, y, w, h));
         }
         catch
         {
@@ -74,18 +71,35 @@ public sealed class ScreenCaptureService
             g.DrawImage(source, 0, 0, 224, 224);
         }
 
+        // Output raw [0, 1] RGB NCHW so each vision model (ResNet-18, CLIP, ViT-GPT2) applies its own exact normalization.
         var tensor = new float[3 * 224 * 224];
         const int plane = 224 * 224;
-        for (int y = 0; y < 224; y++)
+        var rect = new Rectangle(0, 0, 224, 224);
+        var bmpData = resized.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        try
         {
-            for (int x = 0; x < 224; x++)
+            int stride = bmpData.Stride;
+            byte[] raw = new byte[stride * 224];
+            Marshal.Copy(bmpData.Scan0, raw, 0, raw.Length);
+            const float inv255 = 1f / 255f;
+            for (int y = 0; y < 224; y++)
             {
-                var px = resized.GetPixel(x, y);
-                int idx = y * 224 + x;
-                tensor[idx] = (px.R / 255f - Mean[0]) / Std[0];
-                tensor[plane + idx] = (px.G / 255f - Mean[1]) / Std[1];
-                tensor[2 * plane + idx] = (px.B / 255f - Mean[2]) / Std[2];
+                int rowOffset = y * stride;
+                int rowPixelOffset = y * 224;
+                for (int x = 0; x < 224; x++)
+                {
+                    int pxOffset = rowOffset + x * 3;
+                    int idx = rowPixelOffset + x;
+                    // Format24bppRgb stores channels in B, G, R order in memory.
+                    tensor[idx] = raw[pxOffset + 2] * inv255;
+                    tensor[plane + idx] = raw[pxOffset + 1] * inv255;
+                    tensor[2 * plane + idx] = raw[pxOffset] * inv255;
+                }
             }
+        }
+        finally
+        {
+            resized.UnlockBits(bmpData);
         }
 
         return (fullPng, tensor, label);

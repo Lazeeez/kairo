@@ -15,11 +15,73 @@ namespace Kairo.Inference;
 /// </summary>
 public sealed class ModelCatalog : IDisposable
 {
-    private sealed record CachedSession(InferenceSession Session, string ActualEp, DateTime LastUsedUtc);
+    internal sealed class CachedSession
+    {
+        public InferenceSession Session { get; }
+        public string ActualEp { get; }
+        public long LastUsedTicks;
+        private int _refCount; // starts at 1 (owned by the cache)
+        private int _disposed;
+
+        public CachedSession(InferenceSession session, string actualEp)
+        {
+            Session = session;
+            ActualEp = actualEp;
+            LastUsedTicks = DateTime.UtcNow.Ticks;
+            _refCount = 1;
+        }
+
+        public bool TryAddRef()
+        {
+            while (true)
+            {
+                int cur = Volatile.Read(ref _refCount);
+                if (cur <= 0) return false;
+                if (Interlocked.CompareExchange(ref _refCount, cur + 1, cur) == cur)
+                {
+                    Volatile.Write(ref LastUsedTicks, DateTime.UtcNow.Ticks);
+                    return true;
+                }
+            }
+        }
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0 && Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                try { Session.Dispose(); } catch { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ref-counted lease on a cached <see cref="InferenceSession"/>. Prevents idle eviction or
+    /// catalog disposal from disposing the underlying native session while a caller is inside Run().
+    /// </summary>
+    public sealed class SessionLease : IDisposable
+    {
+        private readonly CachedSession _entry;
+        private int _released;
+
+        internal SessionLease(CachedSession entry)
+        {
+            _entry = entry;
+        }
+
+        public InferenceSession Session => _entry.Session;
+        public string ActualEp => _entry.ActualEp;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+                _entry.Release();
+        }
+    }
 
     private static bool _ortLogConfigured;
     private readonly ConcurrentDictionary<string, CachedSession> _sessions = new();
     private readonly object _sessionLock = new();
+    private bool _disposed;
 
     // Files already hashed by this process. A changed size or write time means hashing again.
     private readonly ConcurrentDictionary<string, (long Length, DateTime WrittenUtc, string Sha256)> _hashes = new(StringComparer.OrdinalIgnoreCase);
@@ -100,11 +162,15 @@ public sealed class ModelCatalog : IDisposable
                 throw new ModelTrustException($"Model '{modelId}' was not loaded: {Manifest.VocabFile} does not match the signed manifest.");
         }
 
-        // The GenAI runtime loads whatever genai_config.json names, so it must name the verified file.
+        // The GenAI runtime loads whatever genai_config.json names, so it must name the verified file
+        // and must not load arbitrary native DLLs via custom_ops_library.
         string configPath = Path.Combine(Path.GetDirectoryName(path)!, "genai_config.json");
         if (!string.IsNullOrWhiteSpace(entry.Directory) && File.Exists(configPath))
         {
             using var config = JsonDocument.Parse(File.ReadAllText(configPath));
+            if (HasNonEmptyProperty(config.RootElement, "custom_ops_library"))
+                throw new ModelTrustException($"Model '{modelId}' was not loaded: genai_config.json specifies custom_ops_library, which is not permitted.");
+
             foreach (string name in FindValues(config.RootElement, "filename"))
             {
                 if (name != Path.GetFileName(path))
@@ -142,7 +208,29 @@ public sealed class ModelCatalog : IDisposable
         if (element.ValueKind != JsonValueKind.Object)
             return [];
         return element.EnumerateObject().SelectMany(p =>
-            p.Name == property && p.Value.ValueKind == JsonValueKind.String ? [p.Value.GetString()!] : FindValues(p.Value, property));
+            p.Name.Equals(property, StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String
+                ? [p.Value.GetString()!]
+                : FindValues(p.Value, property));
+    }
+
+    private static bool HasNonEmptyProperty(JsonElement element, string property)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+            return element.EnumerateArray().Any(e => HasNonEmptyProperty(e, property));
+        if (element.ValueKind != JsonValueKind.Object)
+            return false;
+        foreach (var p in element.EnumerateObject())
+        {
+            if (p.Name.Equals(property, StringComparison.OrdinalIgnoreCase))
+            {
+                if (p.Value.ValueKind != JsonValueKind.Null &&
+                    (p.Value.ValueKind != JsonValueKind.String || !string.IsNullOrWhiteSpace(p.Value.GetString())))
+                    return true;
+            }
+            if (HasNonEmptyProperty(p.Value, property))
+                return true;
+        }
+        return false;
     }
 
     public static string ResolveModelsRoot(string? explicitRoot = null)
@@ -204,22 +292,18 @@ public sealed class ModelCatalog : IDisposable
         return results;
     }
 
-    public (InferenceSession Session, string ActualEp) GetOrCreateSession(string modelId, bool preferDirectMl)
+    public SessionLease AcquireSession(string modelId, bool preferDirectMl)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         string key = $"{modelId}:{(preferDirectMl ? "DML" : "CPU")}";
-        if (_sessions.TryGetValue(key, out var existing))
-        {
-            _sessions[key] = existing with { LastUsedUtc = DateTime.UtcNow };
-            return (existing.Session, existing.ActualEp);
-        }
+        if (_sessions.TryGetValue(key, out var existing) && existing.TryAddRef())
+            return new SessionLease(existing);
 
         lock (_sessionLock)
         {
-            if (_sessions.TryGetValue(key, out existing))
-            {
-                _sessions[key] = existing with { LastUsedUtc = DateTime.UtcNow };
-                return (existing.Session, existing.ActualEp);
-            }
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_sessions.TryGetValue(key, out existing) && existing.TryAddRef())
+                return new SessionLease(existing);
 
             var entry = GetEntry(modelId);
             string fullPath = ResolveFilePath(entry.File);
@@ -235,7 +319,7 @@ public sealed class ModelCatalog : IDisposable
             {
                 try
                 {
-                    var dmlOpts = new SessionOptions
+                    using var dmlOpts = new SessionOptions
                     {
                         GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
                         EnableMemoryPattern = false,
@@ -254,7 +338,7 @@ public sealed class ModelCatalog : IDisposable
 
             if (session == null)
             {
-                var cpuOpts = new SessionOptions
+                using var cpuOpts = new SessionOptions
                 {
                     GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
                     IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8),
@@ -264,9 +348,19 @@ public sealed class ModelCatalog : IDisposable
                 actualEp = "CPUExecutionProvider";
             }
 
-            _sessions[key] = new CachedSession(session, actualEp, DateTime.UtcNow);
-            return (session, actualEp);
+            var cached = new CachedSession(session, actualEp);
+            cached.TryAddRef(); // lease reference
+            if (_sessions.TryGetValue(key, out var stale))
+                stale.Release();
+            _sessions[key] = cached;
+            return new SessionLease(cached);
         }
+    }
+
+    public (InferenceSession Session, string ActualEp) GetOrCreateSession(string modelId, bool preferDirectMl)
+    {
+        using var lease = AcquireSession(modelId, preferDirectMl);
+        return (lease.Session, lease.ActualEp);
     }
 
     public int EvictIdleSessions(int maxToKeep = 2)
@@ -275,7 +369,7 @@ public sealed class ModelCatalog : IDisposable
         {
             if (_sessions.Count <= maxToKeep) return 0;
             var victims = _sessions
-                .OrderBy(kv => kv.Value.LastUsedUtc)
+                .OrderBy(kv => Volatile.Read(ref kv.Value.LastUsedTicks))
                 .Take(_sessions.Count - maxToKeep)
                 .ToList();
 
@@ -284,7 +378,7 @@ public sealed class ModelCatalog : IDisposable
             {
                 if (_sessions.TryRemove(v.Key, out var removed))
                 {
-                    try { removed.Session.Dispose(); } catch { }
+                    removed.Release();
                     evicted++;
                 }
             }
@@ -344,10 +438,17 @@ public sealed class ModelCatalog : IDisposable
 
     public void Dispose()
     {
-        foreach (var kv in _sessions)
+        List<CachedSession> toRelease;
+        lock (_sessionLock)
         {
-            try { kv.Value.Session.Dispose(); } catch { }
+            if (_disposed) return;
+            _disposed = true;
+            toRelease = _sessions.Values.ToList();
+            _sessions.Clear();
         }
-        _sessions.Clear();
+        foreach (var entry in toRelease)
+        {
+            entry.Release();
+        }
     }
 }

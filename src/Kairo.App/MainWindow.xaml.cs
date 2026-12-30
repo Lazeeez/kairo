@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -50,12 +51,19 @@ public partial class MainWindow : Window
     private bool _isClosingForExit;
     private bool _initializingUi = true;
 
+    // Batched UI streaming buffer (avoids per-token synchronous Dispatcher.Invoke stalls/deadlocks)
+    private readonly object _streamBufferLock = new();
+    private readonly StringBuilder _streamBuffer = new();
+    private int _streamFlushQueued;
+
     // Live Voice Meter, Rolling Partial Captions & Silence Auto-Stop End-Pointing
     private DispatcherTimer? _voiceTimer;
     private bool _voiceHeardSpeech;
     private DateTime _lastSpeechUtc;
     private DateTime _lastRollingTranscribeUtc;
     private bool _rollingTranscribeBusy;
+    private bool _vadCheckBusy;
+    private bool _vadSpeechDetected;
 
     public MainWindow()
     {
@@ -76,8 +84,17 @@ public partial class MainWindow : Window
             RefreshHardwareUi();
             try
             {
-                var p = await GetLocalPipelineAsync();
-                UpdateRagPill(p.Rag);
+                // Avoid spinning up a second in-process KairoPipeline (and duplicate epzero_worker) when Kairo.Daemon is reachable.
+                var daemonHealth = await _pipeClient.TryGetHealthAsync(300);
+                if (daemonHealth == null)
+                {
+                    var p = await GetLocalPipelineAsync();
+                    UpdateRagPill(p.Rag);
+                }
+                else
+                {
+                    ModeBadgeText.Text = "Daemon · Ready";
+                }
             }
             catch { }
         };
@@ -226,7 +243,6 @@ public partial class MainWindow : Window
 
         try
         {
-            var pipeline = await GetLocalPipelineAsync();
             var req = new KairoRequest(
                 RequestId: Guid.NewGuid().ToString("N")[..10],
                 Prompt: selected,
@@ -234,7 +250,19 @@ public partial class MainWindow : Window
                 AppContext: appCtx,
                 Options: BuildRoutingOptions(),
                 MaxTokens: 256);
-            var resp = await pipeline.ExecuteAsync(req);
+
+            KairoResponse? resp = null;
+            var daemonHealth = await _pipeClient.TryGetHealthAsync(250);
+            if (daemonHealth != null)
+            {
+                resp = await _pipeClient.InferStreamingAsync(req, connectTimeoutMs: 500);
+            }
+            if (resp == null)
+            {
+                var pipeline = await GetLocalPipelineAsync();
+                resp = await pipeline.ExecuteAsync(req);
+            }
+
             if (!string.IsNullOrWhiteSpace(resp.Answer))
             {
                 System.Windows.Clipboard.SetText(resp.Answer.Trim());
@@ -376,6 +404,19 @@ public partial class MainWindow : Window
         if (slashCmd != null && !string.Equals(slashCmd.PreferredTier, "Auto", StringComparison.OrdinalIgnoreCase))
             routingOpts = routingOpts with { ModelTier = slashCmd.PreferredTier };
 
+        string? priorRequestId = _activeRequestId;
+        if (!string.IsNullOrEmpty(priorRequestId))
+            _ = _pipeClient.TryCancelRequestAsync(priorRequestId);
+
+        var oldCts = _generationCts;
+        if (oldCts != null)
+        {
+            try { oldCts.Cancel(); } catch { }
+            try { oldCts.Dispose(); } catch { }
+        }
+        var currentCts = new CancellationTokenSource();
+        _generationCts = currentCts;
+
         bool useRag = RagPill.Visibility == Visibility.Visible && RagActiveCheck.IsChecked == true;
         _activeRequestId = Guid.NewGuid().ToString("N")[..12];
         var request = new KairoRequest(
@@ -397,8 +438,8 @@ public partial class MainWindow : Window
             CustomSystemPrompt: slashCmd?.SystemPrompt,
             UseLocalRag: useRag);
 
-        _generationCts?.Cancel();
-        _generationCts = new CancellationTokenSource();
+        lock (_streamBufferLock) _streamBuffer.Clear();
+        Interlocked.Exchange(ref _streamFlushQueued, 0);
 
         SetBusy(true);
         ResponseCard.Visibility = Visibility.Visible;
@@ -413,33 +454,26 @@ public partial class MainWindow : Window
             KairoResponse? response = null;
             bool usedDaemon = false;
 
-            var daemonHealth = await _pipeClient.TryGetHealthAsync(250, _generationCts.Token);
+            var daemonHealth = await _pipeClient.TryGetHealthAsync(250, currentCts.Token);
             if (daemonHealth != null)
             {
                 usedDaemon = true;
                 response = await _pipeClient.InferStreamingAsync(
                     request,
-                    onToken: token => Dispatcher.Invoke(() =>
-                    {
-                        StreamingBox.AppendText(token);
-                        ResponseScroller.ScrollToEnd();
-                    }),
+                    onToken: EnqueueStreamToken,
                     connectTimeoutMs: 500,
-                    ct: _generationCts.Token);
+                    ct: currentCts.Token);
             }
             else
             {
                 var pipeline = await GetLocalPipelineAsync();
                 response = await pipeline.ExecuteAsync(
                     request,
-                    onToken: token => Dispatcher.Invoke(() =>
-                    {
-                        StreamingBox.AppendText(token);
-                        ResponseScroller.ScrollToEnd();
-                    }),
-                    ct: _generationCts.Token);
+                    onToken: EnqueueStreamToken,
+                    ct: currentCts.Token);
             }
 
+            FlushStreamBuffer();
             if (response != null)
             {
                 _latestRawAnswer = string.IsNullOrEmpty(response.Answer) ? StreamingBox.Text : response.Answer;
@@ -463,20 +497,51 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
+            FlushStreamBuffer();
             _latestRawAnswer = StreamingBox.Text;
             RenderMarkdownAnswer(_latestRawAnswer);
             MetricsFooterText.Text = "Generation stopped.";
         }
         catch (Exception ex)
         {
+            FlushStreamBuffer();
             StreamingBox.Text = $"Error: {ex.Message}";
             MetricsFooterText.Text = "Inference error — check Inspector for diagnostics.";
         }
         finally
         {
-            _activeRequestId = null;
-            SetBusy(false);
+            if (ReferenceEquals(_generationCts, currentCts))
+            {
+                _activeRequestId = null;
+                SetBusy(false);
+            }
         }
+    }
+
+    private void EnqueueStreamToken(string token)
+    {
+        lock (_streamBufferLock)
+        {
+            _streamBuffer.Append(token);
+        }
+        if (Interlocked.Exchange(ref _streamFlushQueued, 1) == 0)
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushStreamBuffer);
+        }
+    }
+
+    private void FlushStreamBuffer()
+    {
+        Interlocked.Exchange(ref _streamFlushQueued, 0);
+        string chunk;
+        lock (_streamBufferLock)
+        {
+            if (_streamBuffer.Length == 0) return;
+            chunk = _streamBuffer.ToString();
+            _streamBuffer.Clear();
+        }
+        StreamingBox.AppendText(chunk);
+        ResponseScroller.ScrollToEnd();
     }
 
     private void RenderMarkdownAnswer(string markdown)
@@ -671,10 +736,22 @@ public partial class MainWindow : Window
         var (rms, tail512) = _audio.SampleLiveTail();
         VoiceLevelBar.Value = Math.Clamp(rms * 550.0, 2, 100);
 
-        bool speechNow = rms > 0.018;
-        if (!speechNow && _localPipeline?.SileroVad.IsAvailable == true && tail512.Length == 512)
+        bool speechNow = rms > 0.018 || _vadSpeechDetected;
+        _vadSpeechDetected = false;
+        if (!speechNow && !_vadCheckBusy && _localPipeline?.SileroVad.IsAvailable == true && tail512.Length == 512)
         {
-            speechNow = _localPipeline.SileroVad.EvaluateSingleWindow512(tail512) > 0.55;
+            _vadCheckBusy = true;
+            var vadEngine = _localPipeline.SileroVad;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (vadEngine.EvaluateSingleWindow512(tail512) > 0.55)
+                        _vadSpeechDetected = true;
+                }
+                catch { }
+                finally { _vadCheckBusy = false; }
+            });
         }
 
         if (speechNow)
@@ -688,13 +765,15 @@ public partial class MainWindow : Window
                 if (snap.Length >= AudioCaptureService.SampleRate && _localPipeline?.Whisper.IsLoaded == true)
                 {
                     _rollingTranscribeBusy = true;
+                    var whisper = _localPipeline.Whisper;
                     _ = Task.Run(async () =>
                     {
                         try
                         {
-                            var (partial, _, _) = await _localPipeline.Whisper.TranscribeAsync(snap, "auto");
+                            var (partial, _, _) = await whisper.TranscribeAsync(snap, "auto");
                             if (!string.IsNullOrWhiteSpace(partial) && _audio.IsRecording)
-                                Dispatcher.Invoke(() => VoiceStatusLabel.Text = $"Live: \"{(partial.Length > 48 ? "…" + partial[^48..] : partial)}\"");
+                                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                                    VoiceStatusLabel.Text = $"Live: \"{(partial.Length > 48 ? "…" + partial[^48..] : partial)}\"");
                         }
                         catch { }
                         finally { _rollingTranscribeBusy = false; }
@@ -727,19 +806,29 @@ public partial class MainWindow : Window
             _attachedAudioMel = mel;
 
             double sileroPeak = 0;
-            var pipeline = await GetLocalPipelineAsync();
-            if (pipeline.SileroVad.IsAvailable)
-            {
-                (sileroPeak, _, _) = pipeline.SileroVad.AnalyzeAudio(pcm);
-            }
-
             string text = string.Empty;
             string lang = "auto";
             double ms = 0;
 
-            var daemonRes = await _pipeClient.TryTranscribeAsync(pcm, 300);
-            if (daemonRes.HasValue) (text, lang, ms) = daemonRes.Value;
-            else (text, lang, ms) = await pipeline.Whisper.TranscribeAsync(pcm, "auto");
+            if (_localPipeline?.SileroVad.IsAvailable == true)
+            {
+                var vad = _localPipeline.SileroVad;
+                (sileroPeak, _, _) = await Task.Run(() => vad.AnalyzeAudio(pcm));
+            }
+
+            (string Text, string Language, double LatencyMs)? daemonRes = null;
+            try { daemonRes = await _pipeClient.TryTranscribeAsync(pcm, 300); } catch { }
+            if (daemonRes.HasValue)
+            {
+                (text, lang, ms) = daemonRes.Value;
+            }
+            else
+            {
+                var pipeline = await GetLocalPipelineAsync();
+                if (sileroPeak == 0 && pipeline.SileroVad.IsAvailable)
+                    (sileroPeak, _, _) = await Task.Run(() => pipeline.SileroVad.AnalyzeAudio(pcm));
+                (text, lang, ms) = await pipeline.Whisper.TranscribeAsync(pcm, "auto");
+            }
 
             ResponseCard.Visibility = Visibility.Visible;
             if (!string.IsNullOrWhiteSpace(text))
@@ -792,10 +881,10 @@ public partial class MainWindow : Window
             _attachedSnipOcr = ocrText;
 
             string clipTag = "Visual";
-            var pipeline = await GetLocalPipelineAsync();
-            if (pipeline.ClipVision.IsAvailable)
+            var pipeline = _localPipeline ?? (await _pipeClient.TryGetHealthAsync(200) == null ? await GetLocalPipelineAsync() : null);
+            if (pipeline?.ClipVision.IsAvailable == true)
             {
-                var (matches, _, _) = pipeline.ClipVision.AnalyzeImage(tensor, topK: 1);
+                var (matches, _, _) = await Task.Run(() => pipeline.ClipVision.AnalyzeImage(tensor, topK: 1));
                 if (matches.Count > 0) clipTag = $"CLIP: {matches[0].Id} ({matches[0].Score:P0})";
             }
 
@@ -828,16 +917,21 @@ public partial class MainWindow : Window
             return;
         }
         (_attachedInkGray, _attachedInkRgb) = RasterizeInkCanvas();
+        var inkGray = _attachedInkGray;
+        var inkRgb = _attachedInkRgb;
         var pipeline = await GetLocalPipelineAsync();
-        var (gesture, conf, ms, _) = pipeline.Helpers.ClassifyInkGesture(_attachedInkGray, preferDirectMl: false);
-
-        string clipSummary = string.Empty;
-        if (pipeline.ClipVision.IsAvailable)
+        var (gesture, conf, ms, clipSummary) = await Task.Run(() =>
         {
-            var (matches, clipMs, _) = pipeline.ClipVision.AnalyzeImage(_attachedInkRgb, topK: 1);
-            if (matches.Count > 0)
-                clipSummary = $" | CLIP: {matches[0].Id} ({matches[0].Score:P0}, {clipMs:F0}ms)";
-        }
+            var (g, c, gMs, _) = pipeline.Helpers.ClassifyInkGesture(inkGray, preferDirectMl: false);
+            string clip = string.Empty;
+            if (pipeline.ClipVision.IsAvailable)
+            {
+                var (matches, clipMs, _) = pipeline.ClipVision.AnalyzeImage(inkRgb, topK: 1);
+                if (matches.Count > 0)
+                    clip = $" | CLIP: {matches[0].Id} ({matches[0].Score:P0}, {clipMs:F0}ms)";
+            }
+            return (g, c, gMs, clip);
+        });
 
         InkGestureStatus.Text = $"CNN: {gesture} ({conf:P0}, {ms:F1}ms){clipSummary}";
     }
@@ -868,23 +962,18 @@ public partial class MainWindow : Window
             gray[i] = a > 10 ? Math.Clamp((px64[i * 4] + px64[i * 4 + 1] + px64[i * 4 + 2]) / (3f * 255f), 0f, 1f) : 0f;
         }
 
-        // 224x224 ImageNet-normalized NCHW for CLIP ViT-B/32 visual concept understanding
+        // 224x224 raw [0, 1] RGB NCHW (each vision model applies its own normalization)
         var scaled224 = new TransformedBitmap(rtb, new ScaleTransform(224.0 / w, 224.0 / h));
         byte[] px224 = new byte[224 * 224 * 4];
         scaled224.CopyPixels(px224, 224 * 4, 0);
         var rgb = new float[3 * 224 * 224];
         const int plane = 224 * 224;
-        float[] mean = [0.48145466f, 0.4578275f, 0.40821073f];
-        float[] std = [0.26862954f, 0.26130258f, 0.27577711f];
         for (int i = 0; i < plane; i++)
         {
             bool ink = px224[i * 4 + 3] > 10;
-            float r = ink ? 0.08f : 0.96f;
-            float g = ink ? 0.12f : 0.96f;
-            float b = ink ? 0.18f : 0.96f;
-            rgb[i] = (r - mean[0]) / std[0];
-            rgb[plane + i] = (g - mean[1]) / std[1];
-            rgb[2 * plane + i] = (b - mean[2]) / std[2];
+            rgb[i] = ink ? 0.08f : 0.96f;
+            rgb[plane + i] = ink ? 0.12f : 0.96f;
+            rgb[2 * plane + i] = ink ? 0.18f : 0.96f;
         }
 
         return (gray, rgb);
@@ -968,10 +1057,9 @@ public partial class MainWindow : Window
 
     // --- Private Local Meeting Copilot & Drag-and-Drop Document RAG ---
 
-    private async void MeetingBtn_Click(object sender, RoutedEventArgs e)
+    private void MeetingBtn_Click(object sender, RoutedEventArgs e)
     {
-        var pipeline = await GetLocalPipelineAsync();
-        var win = new MeetingCopilotWindow(pipeline) { Owner = this };
+        var win = new MeetingCopilotWindow(_pipeClient, GetLocalPipelineAsync, () => _localPipeline) { Owner = this };
         win.Show();
     }
 
@@ -1116,15 +1204,19 @@ public partial class MainWindow : Window
     {
         try
         {
+            MetricsFooterText.Text = "Exporting privacy-safe diagnostics bundle...";
+            ResponseCard.Visibility = Visibility.Visible;
             var pipeline = await GetLocalPipelineAsync();
             string outPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 $"kairo-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
-            var hw = _hardware.Sample();
-            var checks = pipeline.Catalog.VerifyAll(false);
-            string zip = pipeline.Telemetry.ExportDiagnosticBundle(outPath, hw, checks);
+            string zip = await Task.Run(() =>
+            {
+                var hw = _hardware.Sample();
+                var checks = pipeline.Catalog.VerifyAll(false);
+                return pipeline.Telemetry.ExportDiagnosticBundle(outPath, hw, checks);
+            });
             MetricsFooterText.Text = $"Exported privacy-safe diagnostics bundle: {Path.GetFileName(zip)}";
-            ResponseCard.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
@@ -1283,7 +1375,9 @@ public partial class MainWindow : Window
     {
         _isClosingForExit = true;
         _voiceTimer?.Stop();
-        _generationCts?.Cancel();
+        try { _generationCts?.Cancel(); } catch { }
+        try { _generationCts?.Dispose(); } catch { }
+        _generationCts = null;
         _hotkey.Dispose();
         _audio.Dispose();
         _localPipeline?.Dispose();

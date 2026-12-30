@@ -1,4 +1,5 @@
 using System.Windows;
+using Kairo.Core;
 using Kairo.Inference;
 
 namespace Kairo.App;
@@ -7,17 +8,24 @@ public partial class ModelManagerWindow : Window
 {
     private sealed record ModelRow(string Id, string Precision, string SizeMb, string TargetSilicon, string Status);
 
-    private readonly ModelCatalog _catalog;
+    private ModelCatalog _catalog;
+    private ModelCatalog? _ownedReloadedCatalog;
+    private bool _verifying;
 
     public ModelManagerWindow(ModelCatalog catalog)
     {
         InitializeComponent();
         WindowThemeHelper.ApplyDarkWindowChrome(this);
         _catalog = catalog;
-        LoadCatalog(verifyHashes: false);
+        Closed += (_, _) =>
+        {
+            _ownedReloadedCatalog?.Dispose();
+            _ownedReloadedCatalog = null;
+        };
+        RenderCatalog(checks: null);
     }
 
-    private void LoadCatalog(bool verifyHashes)
+    private void RenderCatalog(Dictionary<string, ModelCheckResult>? checks)
     {
         var (sigOk, sigDetail) = _catalog.VerifyManifestSignature();
         SignatureStatusText.Text = sigOk ? $"✓ {sigDetail}" : $"⚠ {sigDetail}";
@@ -27,10 +35,6 @@ public partial class ModelManagerWindow : Window
 
         CatalogMetaText.Text =
             $"Catalog v{_catalog.Manifest.CatalogVersion} · {_catalog.Manifest.Models.Count} models · Root: {_catalog.ModelsRoot}";
-
-        var checks = verifyHashes
-            ? _catalog.VerifyAll(verifyLargeWeights: false).ToDictionary(c => c.ModelId, StringComparer.OrdinalIgnoreCase)
-            : null;
 
         var rows = new List<ModelRow>();
         foreach (var m in _catalog.Manifest.Models)
@@ -49,20 +53,55 @@ public partial class ModelManagerWindow : Window
         ModelsGrid.ItemsSource = rows;
     }
 
-    private void VerifyAll_Click(object sender, RoutedEventArgs e)
+    private async void VerifyAll_Click(object sender, RoutedEventArgs e)
     {
+        if (_verifying) return;
+        _verifying = true;
+        var btn = sender as System.Windows.Controls.Button;
+        if (btn != null) btn.IsEnabled = false;
         FooterMsg.Text = "Verifying ECDSA P-256 signature and SHA-256 digests...";
-        LoadCatalog(verifyHashes: true);
-        FooterMsg.Text = "Cryptographic verification complete.";
+        try
+        {
+            var catalog = _catalog;
+            var checks = await Task.Run(() =>
+                catalog.VerifyAll(verifyLargeWeights: false)
+                    .ToDictionary(c => c.ModelId, StringComparer.OrdinalIgnoreCase));
+            RenderCatalog(checks);
+            FooterMsg.Text = "Cryptographic verification complete.";
+        }
+        catch (Exception ex)
+        {
+            FooterMsg.Text = $"Verification failed: {ex.Message}";
+        }
+        finally
+        {
+            if (btn != null) btn.IsEnabled = true;
+            _verifying = false;
+        }
     }
 
     private void Rollback_Click(object sender, RoutedEventArgs e)
     {
         bool ok = ModelCatalog.RollbackManifest(_catalog.ModelsRoot);
-        FooterMsg.Text = ok
-            ? "Rolled back to the previous model list."
-            : "There is no previous model list to go back to.";
-        if (ok) LoadCatalog(verifyHashes: false);
+        if (!ok)
+        {
+            FooterMsg.Text = "There is no previous model list to go back to.";
+            return;
+        }
+
+        try
+        {
+            var fresh = new ModelCatalog(_catalog.ModelsRoot);
+            _ownedReloadedCatalog?.Dispose();
+            _ownedReloadedCatalog = fresh;
+            _catalog = fresh;
+            RenderCatalog(checks: null);
+            FooterMsg.Text = "Rolled back and reloaded the previous model manifest.";
+        }
+        catch (Exception ex)
+        {
+            FooterMsg.Text = $"Rolled back manifest, but reload failed: {ex.Message}";
+        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

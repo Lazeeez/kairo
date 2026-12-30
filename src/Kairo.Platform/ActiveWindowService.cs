@@ -50,8 +50,20 @@ public sealed class ActiveWindowService
     [DllImport("kernel32.dll")]
     private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
 
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GlobalFree(IntPtr hMem);
+
+    [DllImport("user32.dll")]
+    private static extern int CountClipboardFormats();
+
+    private const uint CfBitmap = 2;
+    private const uint CfDib = 8;
     private const uint CfUnicodeText = 13;
+    private const uint CfEnhMetafile = 14;
+    private const uint CfHdrop = 15;
+    private const uint CfDibV5 = 17;
     private const uint GmemMoveable = 0x0002;
+    private const byte VkShift = 0x10;
     private const byte VkControl = 0x11;
     private const byte VkC = 0x43;
     private const uint KeyeventfKeyup = 0x0002;
@@ -94,17 +106,26 @@ public sealed class ActiveWindowService
         if (string.IsNullOrWhiteSpace(selected) && allowClipboardFallbackSelection &&
             !string.Equals(procName, "Kairo.App", StringComparison.OrdinalIgnoreCase))
         {
-            selected = TryCaptureSelectionViaNonDestructiveCopy(clip, 1200);
+            selected = TryCaptureSelectionViaNonDestructiveCopy(1200);
         }
 
         return new ActiveAppContext(procName, title, Categorize(procName, title), clip, DateTimeOffset.UtcNow, selected);
     }
 
-    private static string? TryCaptureSelectionViaNonDestructiveCopy(string? originalClipboard, int maxChars)
+    private static string? TryCaptureSelectionViaNonDestructiveCopy(int maxChars)
     {
         try
         {
+            // Never clobber images, files, or other non-text clipboard formats.
+            if (HasNonTextClipboardData())
+                return null;
+
+            // Snapshot full untruncated clipboard text so restoring never truncates the user's clipboard.
+            string? fullOriginalClipboard = TryGetClipboardText(maxChars: int.MaxValue, trim: false);
+
             uint seqBefore = GetClipboardSequenceNumber();
+            // Ensure Shift from hotkeys like Ctrl+Shift+Space / Ctrl+Shift+J isn't still held (would send Ctrl+Shift+C).
+            keybd_event(VkShift, 0, KeyeventfKeyup, UIntPtr.Zero);
             keybd_event(VkControl, 0, 0, UIntPtr.Zero);
             keybd_event(VkC, 0, 0, UIntPtr.Zero);
             keybd_event(VkC, 0, KeyeventfKeyup, UIntPtr.Zero);
@@ -121,9 +142,9 @@ public sealed class ActiveWindowService
 
             string? captured = TryGetClipboardText(maxChars);
 
-            // Restore original clipboard cleanly
-            if (originalClipboard != null)
-                TrySetClipboardText(originalClipboard);
+            // Restore original full clipboard cleanly
+            if (fullOriginalClipboard != null)
+                TrySetClipboardText(fullOriginalClipboard);
 
             return string.IsNullOrWhiteSpace(captured) ? null : captured;
         }
@@ -131,6 +152,26 @@ public sealed class ActiveWindowService
         {
             return null;
         }
+    }
+
+    private static bool HasNonTextClipboardData()
+    {
+        try
+        {
+            if (!OpenClipboard(IntPtr.Zero)) return true;
+            try
+            {
+                if (CountClipboardFormats() == 0) return false;
+                if (!IsClipboardFormatAvailable(CfUnicodeText)) return true;
+                return IsClipboardFormatAvailable(CfBitmap) ||
+                       IsClipboardFormatAvailable(CfDib) ||
+                       IsClipboardFormatAvailable(CfDibV5) ||
+                       IsClipboardFormatAvailable(CfEnhMetafile) ||
+                       IsClipboardFormatAvailable(CfHdrop);
+            }
+            finally { CloseClipboard(); }
+        }
+        catch { return true; }
     }
 
     private static void TrySetClipboardText(string text)
@@ -145,11 +186,16 @@ public sealed class ActiveWindowService
                 IntPtr hGlobal = GlobalAlloc(GmemMoveable, (UIntPtr)bytes.Length);
                 if (hGlobal == IntPtr.Zero) return;
                 IntPtr ptr = GlobalLock(hGlobal);
-                if (ptr != IntPtr.Zero)
+                if (ptr == IntPtr.Zero)
                 {
-                    Marshal.Copy(bytes, 0, ptr, bytes.Length);
-                    GlobalUnlock(hGlobal);
-                    SetClipboardData(CfUnicodeText, hGlobal);
+                    GlobalFree(hGlobal);
+                    return;
+                }
+                Marshal.Copy(bytes, 0, ptr, bytes.Length);
+                GlobalUnlock(hGlobal);
+                if (SetClipboardData(CfUnicodeText, hGlobal) == IntPtr.Zero)
+                {
+                    GlobalFree(hGlobal);
                 }
             }
             finally { CloseClipboard(); }
@@ -213,7 +259,7 @@ public sealed class ActiveWindowService
         return "Desktop";
     }
 
-    private static string? TryGetClipboardText(int maxChars)
+    private static string? TryGetClipboardText(int maxChars, bool trim = true)
     {
         try
         {
@@ -227,7 +273,8 @@ public sealed class ActiveWindowService
                 if (ptr == IntPtr.Zero) return null;
                 try
                 {
-                    var s = Marshal.PtrToStringUni(ptr)?.Trim();
+                    var s = Marshal.PtrToStringUni(ptr);
+                    if (trim) s = s?.Trim();
                     if (string.IsNullOrEmpty(s)) return null;
                     return s.Length <= maxChars ? s : s[..maxChars] + "...";
                 }

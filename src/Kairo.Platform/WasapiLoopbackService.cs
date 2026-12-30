@@ -38,10 +38,22 @@ public sealed class WasapiLoopbackService : IDisposable
     private readonly ChannelEndpointState _loopbackState = new() { Label = "Meeting" };
     private readonly ChannelEndpointState _micState = new() { Label = "You" };
     private Timer? _pollTimer;
-    private bool _running;
+    private int _polling;
+    private volatile bool _running;
 
     public bool IsRunning => _running;
     public event Action<float[], double, string>? OnAudioChunkReady; // (pcm16k, rms, speakerLabel)
+
+    private static readonly Guid MediaSubtypeIeeeFloat = new("00000003-0000-0010-8000-00aa00389b71");
+
+    public static bool IsIeeeFloatFormat(WaveFormat format)
+    {
+        if (format.Encoding == WaveFormatEncoding.IeeeFloat)
+            return true;
+        if (format is WaveFormatExtensible ext)
+            return ext.SubFormat == MediaSubtypeIeeeFloat;
+        return false;
+    }
 
     public (bool Started, string StatusMessage) Start(bool includeMicrophone = true, int chunkSeconds = 5)
     {
@@ -55,7 +67,7 @@ public sealed class WasapiLoopbackService : IDisposable
             _loopback = new WasapiLoopbackCapture();
             int lbRate = _loopback.WaveFormat.SampleRate;
             int lbCh = _loopback.WaveFormat.Channels;
-            bool lbFloat = _loopback.WaveFormat.Encoding == WaveFormatEncoding.IeeeFloat;
+            bool lbFloat = IsIeeeFloatFormat(_loopback.WaveFormat);
 
             _loopback.DataAvailable += (_, e) =>
             {
@@ -73,7 +85,7 @@ public sealed class WasapiLoopbackService : IDisposable
                     _mic = new WasapiCapture();
                     int mRate = _mic.WaveFormat.SampleRate;
                     int mCh = _mic.WaveFormat.Channels;
-                    bool mFloat = _mic.WaveFormat.Encoding == WaveFormatEncoding.IeeeFloat;
+                    bool mFloat = IsIeeeFloatFormat(_mic.WaveFormat);
                     _mic.DataAvailable += (_, e) =>
                     {
                         if (e.BytesRecorded <= 0) return;
@@ -105,8 +117,20 @@ public sealed class WasapiLoopbackService : IDisposable
     public void Stop()
     {
         _running = false;
-        try { _pollTimer?.Dispose(); } catch { }
-        _pollTimer = null;
+        var timer = Interlocked.Exchange(ref _pollTimer, null);
+        if (timer != null)
+        {
+            try
+            {
+                using var waitHandle = new ManualResetEvent(false);
+                if (timer.Dispose(waitHandle))
+                    waitHandle.WaitOne(1000);
+            }
+            catch
+            {
+                try { timer.Dispose(); } catch { }
+            }
+        }
 
         try { _loopback?.StopRecording(); _loopback?.Dispose(); } catch { }
         try { _mic?.StopRecording(); _mic?.Dispose(); } catch { }
@@ -119,62 +143,75 @@ public sealed class WasapiLoopbackService : IDisposable
 
     private void PollChannels()
     {
-        ProcessChannel(_loopbackState);
-        ProcessChannel(_micState);
+        if (!_running) return;
+        if (Interlocked.Exchange(ref _polling, 1) == 1) return;
+        try
+        {
+            ProcessChannel(_loopbackState);
+            ProcessChannel(_micState);
+        }
+        finally
+        {
+            Volatile.Write(ref _polling, 0);
+        }
     }
 
     private void ProcessChannel(ChannelEndpointState ch)
     {
-        float[] slice;
+        float[]? toEmit = null;
+        double emitRms = 0;
+
         lock (ch.Lock)
         {
             if (ch.Incoming.Count == 0) return;
-            slice = ch.Incoming.ToArray();
+            var slice = ch.Incoming.ToArray();
             ch.Incoming.Clear();
-        }
 
-        double rms = ComputeRms(slice);
-        bool isSpeech = rms >= SpeechRmsThreshold;
+            double rms = ComputeRms(slice);
+            bool isSpeech = rms >= SpeechRmsThreshold;
 
-        if (isSpeech)
-        {
-            if (!ch.InSpeech)
+            if (isSpeech)
             {
-                ch.InSpeech = true;
+                if (!ch.InSpeech)
+                {
+                    ch.InSpeech = true;
+                    ch.TrailingSilenceMs = 0;
+                    // Prepend pre-roll so the start of the first syllable is preserved
+                    while (ch.PreRoll.Count > 0) ch.Utterance.Add(ch.PreRoll.Dequeue());
+                }
+                ch.Utterance.AddRange(slice);
                 ch.TrailingSilenceMs = 0;
-                // Prepend pre-roll so the start of the first syllable is preserved
-                while (ch.PreRoll.Count > 0) ch.Utterance.Add(ch.PreRoll.Dequeue());
-            }
-            ch.Utterance.AddRange(slice);
-            ch.TrailingSilenceMs = 0;
 
-            if (ch.Utterance.Count >= MaxUtteranceSamples)
+                if (ch.Utterance.Count >= MaxUtteranceSamples)
+                    (toEmit, emitRms) = TakeUtteranceLocked(ch);
+            }
+            else if (ch.InSpeech)
             {
-                EmitUtterance(ch);
+                ch.Utterance.AddRange(slice);
+                ch.TrailingSilenceMs += (int)(slice.Length * 1000.0 / TargetSampleRate);
+                if (ch.TrailingSilenceMs >= SilenceEndpointMs || ch.Utterance.Count >= MaxUtteranceSamples)
+                    (toEmit, emitRms) = TakeUtteranceLocked(ch);
+            }
+            else
+            {
+                // Keep rolling pre-roll buffer during silence
+                foreach (float s in slice)
+                {
+                    ch.PreRoll.Enqueue(s);
+                    while (ch.PreRoll.Count > PreRollSamples) ch.PreRoll.Dequeue();
+                }
             }
         }
-        else if (ch.InSpeech)
-        {
-            ch.Utterance.AddRange(slice);
-            ch.TrailingSilenceMs += (int)(slice.Length * 1000.0 / TargetSampleRate);
-            if (ch.TrailingSilenceMs >= SilenceEndpointMs || ch.Utterance.Count >= MaxUtteranceSamples)
-            {
-                EmitUtterance(ch);
-            }
-        }
-        else
-        {
-            // Keep rolling pre-roll buffer during silence
-            foreach (float s in slice)
-            {
-                ch.PreRoll.Enqueue(s);
-                while (ch.PreRoll.Count > PreRollSamples) ch.PreRoll.Dequeue();
-            }
-        }
+
+        if (toEmit != null)
+            OnAudioChunkReady?.Invoke(toEmit, emitRms, ch.Label);
     }
 
     private void FlushRemaining(ChannelEndpointState ch)
     {
+        float[]? toEmit = null;
+        double emitRms = 0;
+
         lock (ch.Lock)
         {
             if (ch.Incoming.Count > 0)
@@ -182,32 +219,45 @@ public sealed class WasapiLoopbackService : IDisposable
                 ch.Utterance.AddRange(ch.Incoming);
                 ch.Incoming.Clear();
             }
+
+            if (ch.InSpeech && ch.Utterance.Count >= MinUtteranceSamples)
+            {
+                (toEmit, emitRms) = TakeUtteranceLocked(ch);
+            }
+            else
+            {
+                ch.Utterance.Clear();
+                ch.PreRoll.Clear();
+                ch.InSpeech = false;
+                ch.TrailingSilenceMs = 0;
+            }
         }
-        if (ch.InSpeech && ch.Utterance.Count >= MinUtteranceSamples)
-            EmitUtterance(ch);
-        else
-            ResetState(ch);
+
+        if (toEmit != null)
+            OnAudioChunkReady?.Invoke(toEmit, emitRms, ch.Label);
     }
 
-    private void EmitUtterance(ChannelEndpointState ch)
+    private static (float[]? Pcm, double Rms) TakeUtteranceLocked(ChannelEndpointState ch)
     {
         var pcm = ch.Utterance.ToArray();
         ch.Utterance.Clear();
         ch.InSpeech = false;
         ch.TrailingSilenceMs = 0;
 
-        if (pcm.Length < MinUtteranceSamples) return;
-        double rms = ComputeRms(pcm);
-        OnAudioChunkReady?.Invoke(pcm, rms, ch.Label);
+        if (pcm.Length < MinUtteranceSamples) return (null, 0);
+        return (pcm, ComputeRms(pcm));
     }
 
     private static void ResetState(ChannelEndpointState ch)
     {
-        lock (ch.Lock) ch.Incoming.Clear();
-        ch.Utterance.Clear();
-        ch.PreRoll.Clear();
-        ch.InSpeech = false;
-        ch.TrailingSilenceMs = 0;
+        lock (ch.Lock)
+        {
+            ch.Incoming.Clear();
+            ch.Utterance.Clear();
+            ch.PreRoll.Clear();
+            ch.InSpeech = false;
+            ch.TrailingSilenceMs = 0;
+        }
     }
 
     private static double ComputeRms(float[] samples)

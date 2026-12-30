@@ -141,7 +141,11 @@ public static class QuickActionEngine
                 File.WriteAllText(path, action.Payload, Encoding.UTF8);
                 if (launchShell)
                 {
-                    try { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true }); } catch { }
+                    try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+                    catch
+                    {
+                        try { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true }); } catch { }
+                    }
                 }
                 return path;
             }

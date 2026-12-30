@@ -238,37 +238,41 @@ public sealed class HardwareProbeService
                                 try
                                 {
                                     var adapter3 = (IDxgiAdapter3)Marshal.GetObjectForIUnknown(adapter3Ptr);
-                                    if (adapter3.GetDesc1(out var desc) == 0)
+                                    try
                                     {
-                                        bool software = (desc.Flags & 2u) != 0;
-                                        string name = desc.Description?.Trim() ?? "Unknown GPU";
-                                        if (name.Contains("NPU", StringComparison.OrdinalIgnoreCase) ||
-                                            name.Contains("AI Boost", StringComparison.OrdinalIgnoreCase))
-                                            npu = true;
-
-                                        if (!software)
+                                        if (adapter3.GetDesc1(out var desc) == 0)
                                         {
-                                            double vram = Math.Round(desc.DedicatedVideoMemory.ToUInt64() / (1024.0 * 1024.0), 1);
-                                            double budget = vram, usage = 0, avail = vram;
-                                            if (adapter3.QueryVideoMemoryInfo(0, 0 /* LOCAL */, out var memInfo) == 0)
-                                            {
-                                                budget = Math.Round(memInfo.Budget / (1024.0 * 1024.0), 1);
-                                                usage = Math.Round(memInfo.CurrentUsage / (1024.0 * 1024.0), 1);
-                                                avail = Math.Round(Math.Max(0, budget - usage), 1);
-                                            }
+                                            bool software = (desc.Flags & 2u) != 0;
+                                            string name = desc.Description?.Trim() ?? "Unknown GPU";
+                                            if (name.Contains("NPU", StringComparison.OrdinalIgnoreCase) ||
+                                                name.Contains("AI Boost", StringComparison.OrdinalIgnoreCase))
+                                                npu = true;
 
-                                            if (!hasGpu || vram > bestVram)
+                                            if (!software)
                                             {
-                                                hasGpu = true;
-                                                bestName = name;
-                                                bestVendor = desc.VendorId;
-                                                bestVram = vram;
-                                                bestBudget = budget;
-                                                bestUsage = usage;
-                                                bestAvail = avail;
+                                                double vram = Math.Round(desc.DedicatedVideoMemory.ToUInt64() / (1024.0 * 1024.0), 1);
+                                                double budget = vram, usage = 0, avail = vram;
+                                                if (adapter3.QueryVideoMemoryInfo(0, 0 /* LOCAL */, out var memInfo) == 0)
+                                                {
+                                                    budget = Math.Round(memInfo.Budget / (1024.0 * 1024.0), 1);
+                                                    usage = Math.Round(memInfo.CurrentUsage / (1024.0 * 1024.0), 1);
+                                                    avail = Math.Round(Math.Max(0, budget - usage), 1);
+                                                }
+
+                                                if (!hasGpu || vram > bestVram)
+                                                {
+                                                    hasGpu = true;
+                                                    bestName = name;
+                                                    bestVendor = desc.VendorId;
+                                                    bestVram = vram;
+                                                    bestBudget = budget;
+                                                    bestUsage = usage;
+                                                    bestAvail = avail;
+                                                }
                                             }
                                         }
                                     }
+                                    finally { Marshal.ReleaseComObject(adapter3); }
                                 }
                                 finally { Marshal.Release(adapter3Ptr); }
                             }

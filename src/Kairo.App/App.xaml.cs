@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows;
 using Forms = System.Windows.Forms;
 
@@ -10,9 +11,13 @@ public partial class App : System.Windows.Application
     private const string SingleInstanceMutexName = "Local\\Kairo.App.SingleInstance.v4";
     private const string WakeEventName = "Local\\Kairo.App.WakeEvent.v4";
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
     private Mutex? _instanceMutex;
     private EventWaitHandle? _wakeEvent;
     private CancellationTokenSource? _wakeCts;
+    private Task? _wakeTask;
     private MainWindow? _mainWindow;
     private Forms.NotifyIcon? _trayIcon;
     private Icon? _customTrayIcon;
@@ -44,19 +49,26 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeEventName);
+            var wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeEventName);
+            _wakeEvent = wakeEvent;
             _wakeCts = new CancellationTokenSource();
             var token = _wakeCts.Token;
-            Task.Run(() =>
+            _wakeTask = Task.Run(() =>
             {
+                WaitHandle[] handles = [wakeEvent, token.WaitHandle];
                 while (!token.IsCancellationRequested)
                 {
-                    if (_wakeEvent.WaitOne(500))
+                    int signaled = WaitHandle.WaitAny(handles);
+                    if (signaled == 0 && !token.IsCancellationRequested)
                     {
                         Dispatcher.BeginInvoke(() => _mainWindow?.ShowAndFocus());
                     }
+                    else
+                    {
+                        break;
+                    }
                 }
-            }, token);
+            });
         }
         catch { }
     }
@@ -105,7 +117,15 @@ public partial class App : System.Windows.Application
                 g.DrawString("K", font, Brushes.White, new RectangleF(0, 1, 32, 31), sf);
             }
             IntPtr hIcon = bmp.GetHicon();
-            return Icon.FromHandle(hIcon);
+            try
+            {
+                using var handleIcon = Icon.FromHandle(hIcon);
+                return (Icon)handleIcon.Clone();
+            }
+            finally
+            {
+                DestroyIcon(hIcon);
+            }
         }
         catch
         {
@@ -116,8 +136,14 @@ public partial class App : System.Windows.Application
     public void ExitApp()
     {
         try { _wakeCts?.Cancel(); } catch { }
+        try { _wakeTask?.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        try { _wakeCts?.Dispose(); } catch { }
+        _wakeCts = null;
+        _wakeTask = null;
         try { _wakeEvent?.Dispose(); } catch { }
+        _wakeEvent = null;
         try { _instanceMutex?.ReleaseMutex(); _instanceMutex?.Dispose(); } catch { }
+        _instanceMutex = null;
 
         if (_trayIcon != null)
         {

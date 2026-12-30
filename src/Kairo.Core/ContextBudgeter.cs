@@ -17,6 +17,13 @@ public sealed record BudgetedContextResult(
 /// </summary>
 public static class ContextBudgeter
 {
+    private static double CharTokenWeight(char c) =>
+        ((c >= '\u3040' && c <= '\u30FF') || // Hiragana / Katakana
+         (c >= '\u4E00' && c <= '\u9FFF') || // CJK Unified Ideographs
+         (c >= '\uFF00' && c <= '\uFFEF'))   // Fullwidth forms
+            ? 1.05
+            : 0.28;
+
     /// <summary>
     /// Fast, deterministic token count estimator calibrated for Qwen2.5 &amp; Phi-4 (o200k) tokenizers:
     /// ~1.05 tokens per CJK/Kana char, ~0.28 tokens per ASCII/Latin char.
@@ -26,15 +33,24 @@ public static class ContextBudgeter
         if (string.IsNullOrEmpty(text)) return 0;
         double tokens = 0;
         foreach (char c in text)
-        {
-            if ((c >= '\u3040' && c <= '\u30FF') || // Hiragana / Katakana
-                (c >= '\u4E00' && c <= '\u9FFF') || // CJK Unified Ideographs
-                (c >= '\uFF00' && c <= '\uFFEF'))   // Fullwidth forms
-                tokens += 1.05;
-            else
-                tokens += 0.28;
-        }
+            tokens += CharTokenWeight(c);
         return Math.Max(1, (int)Math.Ceiling(tokens));
+    }
+
+    private static string TakeWithinTokenBudget(string line, int maxTokens)
+    {
+        if (string.IsNullOrEmpty(line) || maxTokens <= 0) return string.Empty;
+        double tokens = 0;
+        int len = 0;
+        for (int i = 0; i < line.Length; i++)
+        {
+            double next = tokens + CharTokenWeight(line[i]);
+            if ((int)Math.Ceiling(next) > maxTokens)
+                break;
+            tokens = next;
+            len = i + 1;
+        }
+        return len > 0 ? line[..len] : line[..1];
     }
 
     public static string TrimToTokenBudget(string text, int maxTokens)
@@ -42,6 +58,8 @@ public static class ContextBudgeter
         if (string.IsNullOrEmpty(text) || maxTokens <= 0) return string.Empty;
         if (EstimateTokens(text) <= maxTokens) return text;
 
+        const string trimSuffix = "\n...[trimmed to token budget]";
+        int suffixTokens = EstimateTokens(trimSuffix);
         var lines = text.Replace("\r\n", "\n").Split('\n');
         var sb = new StringBuilder();
         int used = 0;
@@ -52,10 +70,10 @@ public static class ContextBudgeter
             {
                 if (sb.Length == 0)
                 {
-                    int charLimit = Math.Max(24, (int)(maxTokens * 2.8));
-                    sb.Append(line.Length <= charLimit ? line : line[..charLimit]);
+                    int contentBudget = Math.Max(1, maxTokens - suffixTokens);
+                    sb.Append(TakeWithinTokenBudget(line, contentBudget));
                 }
-                sb.Append("\n...[trimmed to token budget]");
+                sb.Append(trimSuffix);
                 break;
             }
             if (sb.Length > 0) sb.Append('\n');

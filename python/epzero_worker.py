@@ -98,9 +98,11 @@ class EpzeroBridge:
 
     def _load_sources(self) -> None:
         sources = self._read_sources_file()
-        if sources is None or (not sources and self.col.count() > 0):
-            sources = self._rebuild_sources()
-        self.sources = sources
+        if sources is None or sum(v["chunk_count"] for v in sources.values()) != self.col.count():
+            self.sources = self._rebuild_sources()
+            self._save_sources()
+        else:
+            self.sources = sources
 
     def _rebuild_sources(self) -> dict[str, dict[str, Any]]:
         """Recover a lost or unreadable sidecar from the metadata stored with every chunk."""
@@ -122,19 +124,47 @@ class EpzeroBridge:
         return sources
 
     def _read_sources_file(self) -> dict[str, dict[str, Any]] | None:
-        """The sidecar's contents, or None when it exists but cannot be parsed."""
+        """Return None when a persisted collection needs its sidecar rebuilt."""
         for attempt in range(5):
             try:
                 data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
-                return data if isinstance(data, dict) else None
+                if not isinstance(data, dict):
+                    return None
+                for name, entry in data.items():
+                    if not isinstance(name, str) or not isinstance(entry, dict) or entry.get("source_file") != name:
+                        return None
+                    for field in ("source_file", "source_path", "source_type", "sha256", "indexed_utc"):
+                        if field in entry and not isinstance(entry[field], str):
+                            return None
+                    ids = entry.get("doc_ids")
+                    chunk_count = entry.get("chunk_count")
+                    if (
+                        not isinstance(ids, list)
+                        or isinstance(chunk_count, bool)
+                        or not isinstance(chunk_count, int)
+                        or chunk_count != len(ids)
+                    ):
+                        return None
+                    if not all(isinstance(doc_id, str) for doc_id in ids):
+                        return None
+                return data
             except FileNotFoundError:
-                return {}
+                return None if (self.store_dir / "collection").exists() else {}
             except ValueError:
                 return None
             except PermissionError:  # Windows: another worker is replacing the file right now
                 if attempt == 4:
                     raise
                 time.sleep(0.02)
+        return None
+
+    def _find_source_key(self, source_file: str) -> str | None:
+        if source_file in self.sources:
+            return source_file
+        target = source_file.casefold()
+        for key in self.sources:
+            if key.casefold() == target:
+                return key
         return None
 
     def _peek_sources(self) -> dict[str, dict[str, Any]]:
@@ -144,7 +174,6 @@ class EpzeroBridge:
             if sources is not None:
                 return sources
             self._ensure_open()  # unreadable sidecar: rebuild it from the collection
-            self._save_sources()
         return self.sources
 
     def release_if_requested(self) -> bool:
@@ -239,14 +268,16 @@ class EpzeroBridge:
         source_type: str = req.get("source_type", "doc")
         sha256: str = req.get("sha256", "")
         chunks: list[dict[str, Any]] = req.get("chunks", [])
-        old_ids: list[str] = (self.sources.get(source_file) or {}).get("doc_ids") or []
+        existing_key = self._find_source_key(source_file)
+        old_ids: list[str] = (self.sources.get(existing_key) or {}).get("doc_ids") or [] if existing_key is not None else []
 
         if not chunks:
             if old_ids:
                 self._dirty = True
                 self.col.remove(old_ids)
                 self.col.flush()
-            self.sources.pop(source_file, None)
+            if existing_key is not None:
+                self.sources.pop(existing_key, None)
             self._save_sources()
             return {"ok": True, "added": 0, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2)}
 
@@ -273,6 +304,8 @@ class EpzeroBridge:
             self.col.remove(leftover)
         self.col.flush()
 
+        if existing_key is not None and existing_key != source_file:
+            self.sources.pop(existing_key, None)
         self.sources[source_file] = {
             "source_file": source_file,
             "source_path": source_path,
@@ -346,13 +379,15 @@ class EpzeroBridge:
 
     def remove_source(self, source_file: str) -> dict[str, Any]:
         self._ensure_open()
-        entry = self.sources.get(source_file)
+        existing_key = self._find_source_key(source_file)
+        entry = self.sources.get(existing_key) if existing_key is not None else None
         removed = 0
         if entry and entry.get("doc_ids"):
             self._dirty = True
             removed = int(self.col.remove(entry["doc_ids"]))
             self.col.flush()
-        self.sources.pop(source_file, None)
+        if existing_key is not None:
+            self.sources.pop(existing_key, None)
         self._save_sources()
         return {"ok": True, "removed": removed}
 
