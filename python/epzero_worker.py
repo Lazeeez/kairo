@@ -53,6 +53,7 @@ class EpzeroBridge:
         self.col: epzero.Collection | None = None
         # Track doc_ids per source_file in a lightweight sidecar index for O(1) delete & SHA-256 skip
         self.manifest_path = self.store_dir / "_kairo_sources.json"
+        self._count_cache: tuple[tuple[int, ...], int, int] | None = None
         self.sources: dict[str, dict[str, Any]] = {}
         self._dirty = False  # changes since the last checkpoint
         self._request_path = self.store_dir / f"_kairo_want.{os.getpid()}.{id(self):x}"
@@ -62,6 +63,7 @@ class EpzeroBridge:
         """Open the collection under its exclusive lock, asking any other holder to let go."""
         if self.col is not None:
             return self.col
+        self._count_cache = None
         deadline = time.monotonic() + self.lock_timeout_s
         try:
             while True:
@@ -228,14 +230,28 @@ class EpzeroBridge:
             return {"ok": True, "shutdown": True}
         return {"ok": False, "error": f"Unknown op: {op}"}
 
+    def _manifest_version(self) -> tuple[int, ...] | None:
+        # Writers atomically replace the file, even when its length stays the same.
+        try:
+            info = self.manifest_path.stat()
+        except OSError:
+            return None
+        if not info.st_ino:
+            return None
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
     def count(self) -> dict[str, Any]:
-        """Chunk and source totals from the sidecar: needs no lock, so it never waits."""
+        """Keep only totals between polls by a worker that doesn't own the collection."""
+        version = self._manifest_version() if self.col is None else None
+        if version and self._count_cache and self._count_cache[0] == version:
+            _, chunks, files = self._count_cache
+            return {"ok": True, "chunk_count": chunks, "source_count": files}
+        self._count_cache = None
         sources = self._peek_sources()
-        return {
-            "ok": True,
-            "chunk_count": sum(int(v.get("chunk_count", 0)) for v in sources.values()),
-            "source_count": len(sources),
-        }
+        chunks = sum(int(v.get("chunk_count", 0)) for v in sources.values())
+        if version and self.col is None and version == self._manifest_version():
+            self._count_cache = version, chunks, len(sources)
+        return {"ok": True, "chunk_count": chunks, "source_count": len(sources)}
 
     def health(self) -> dict[str, Any]:
         self._ensure_open()

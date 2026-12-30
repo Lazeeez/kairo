@@ -19,6 +19,39 @@ WORKER = Path(__file__).with_name("epzero_worker.py")
 DIM = 16
 
 
+def test_count_reuses_totals_until_atomic_replacement(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(WORKER.parent))
+    from epzero_worker import EpzeroBridge
+
+    bridge = EpzeroBridge(str(tmp_path), DIM)
+    reads = 0
+    read = bridge._read_sources_file
+
+    def counted_read():
+        nonlocal reads
+        reads += 1
+        return read()
+
+    monkeypatch.setattr(bridge, "_read_sources_file", counted_read)
+
+    def publish(ids):
+        entry = {"source_file": "a", "doc_ids": ids, "chunk_count": len(ids)}
+        tmp = tmp_path / "new.tmp"
+        tmp.write_text(json.dumps({"a": entry}).ljust(128), encoding="utf-8")
+        os.utime(tmp, (1700000000, 1700000000))
+        tmp.replace(bridge.manifest_path)
+
+    publish(["1"])
+    assert bridge.count()["chunk_count"] == 1
+    assert bridge.count()["chunk_count"] == 1
+    assert reads == (1 if bridge.manifest_path.stat().st_ino else 2)
+    publish(["1", "2"])
+    assert bridge.count()["chunk_count"] == 2
+    bridge.manifest_path.unlink()
+    assert bridge.count() == {"ok": True, "chunk_count": 0, "source_count": 0}
+    assert bridge.col is None
+
+
 class Worker:
     def __init__(self, store: Path, dim: int = DIM, **env: str) -> None:
         self.proc = subprocess.Popen(
