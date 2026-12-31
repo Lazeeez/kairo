@@ -92,4 +92,32 @@ public class McpServerTests
         using (var d = JsonDocument.Parse(argErr!))
             Assert.Equal(-32602, d.RootElement.GetProperty("error").GetProperty("code").GetInt32());
     }
+
+    [Fact]
+    public void InstallClientConfig_MergesSafelyWithoutOverwritingExistingServers()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "kairo_mcp_install_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string claudeDir = Path.Combine(tmp, ".claude");
+            Directory.CreateDirectory(claudeDir);
+            File.WriteAllText(Path.Combine(claudeDir, "settings.local.json"), """{"mcpServers":{"existing":{"command":"foo"}}}""");
+
+            string written = KairoMcpServer.InstallClientConfig(tmp, "claude", "C:/kairo/kairo.exe");
+            Assert.True(File.Exists(written));
+            using var doc = JsonDocument.Parse(File.ReadAllText(written));
+            var servers = doc.RootElement.GetProperty("mcpServers");
+            Assert.Equal("foo", servers.GetProperty("existing").GetProperty("command").GetString());
+            Assert.Equal("C:/kairo/kairo.exe", servers.GetProperty("kairo-local-rag").GetProperty("command").GetString());
+            Assert.Equal("mcp", servers.GetProperty("kairo-local-rag").GetProperty("args")[0].GetString());
+
+            string cursorPath = KairoMcpServer.InstallClientConfig(tmp, "cursor", "kairo");
+            Assert.EndsWith(Path.Combine(".cursor", "mcp.json"), cursorPath);
+            Assert.True(File.Exists(cursorPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

@@ -278,4 +278,57 @@ public sealed class KairoMcpServer
     }
 
     private sealed class McpMethodNotFoundException(string message) : Exception(message);
+
+    /// <summary>
+    /// Registers Kairo's offline stdio MCP server into `.claude/settings.local.json` or `.cursor/mcp.json`,
+    /// preserving any existing user configuration keys.
+    /// </summary>
+    public static string InstallClientConfig(string targetDirectory, string client = "claude", string? executablePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(targetDirectory))
+            throw new ArgumentException("Target directory must not be empty.", nameof(targetDirectory));
+
+        string normClient = (client ?? "claude").Trim().ToLowerInvariant();
+        string relPath = normClient switch
+        {
+            "claude" => Path.Combine(".claude", "settings.local.json"),
+            "cursor" => Path.Combine(".cursor", "mcp.json"),
+            _ => throw new ArgumentException($"Unsupported MCP client '{client}'. Choose 'claude' or 'cursor'."),
+        };
+
+        string fullPath = Path.Combine(targetDirectory, relPath);
+        string? parent = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(parent))
+            Directory.CreateDirectory(parent);
+
+        JsonObject root;
+        if (File.Exists(fullPath))
+        {
+            root = JsonNode.Parse(File.ReadAllText(fullPath)) as JsonObject ?? new JsonObject();
+        }
+        else
+        {
+            root = new JsonObject();
+        }
+
+        if (root["mcpServers"] is not JsonObject servers)
+        {
+            servers = new JsonObject();
+            root["mcpServers"] = servers;
+        }
+
+        string cmd = string.IsNullOrWhiteSpace(executablePath)
+            ? (Environment.ProcessPath ?? "kairo")
+            : executablePath;
+
+        servers["kairo-local-rag"] = new JsonObject
+        {
+            ["command"] = cmd,
+            ["args"] = new JsonArray("mcp"),
+        };
+
+        var pretty = new JsonSerializerOptions { WriteIndented = true };
+        File.WriteAllText(fullPath, root.ToJsonString(pretty) + Environment.NewLine);
+        return fullPath;
+    }
 }

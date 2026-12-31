@@ -11,7 +11,8 @@ or search your own documents. The AI models run on your PC.
   around. It can also explain an error, tidy an email or turn notes into a task list.
 - **Translates between English and Japanese.** `Ctrl+Shift+J` translates the selected text in place.
 - **Listens.** Dictate in English or Japanese, or let it take notes in a meeting without a bot joining the call.
-- **Searches your documents.** Add PDFs, Markdown, code or whole folders. Changed files are indexed again on their own.
+- **Searches your documents.** Add PDFs, Markdown, code or whole folders. Changed files are indexed again on their own, using native in-process **Epzero C11** (`epzero_c.dll`) vector search via P/Invoke (or a DPAPI-encrypted built-in SIMD fallback when the DLL is absent).
+- **Exposes your local knowledge base via MCP.** Run `kairo mcp` for an offline JSON-RPC 2.0 stdio server, or wire it into Claude Code / Cursor in one command with `kairo mcp --install --target claude` (or `--target cursor`).
 - **Makes room for other apps.** It frees GPU memory when a game runs full screen, when another app needs the memory, or
   after five idle minutes.
 
@@ -48,8 +49,7 @@ Measured on 23 December 2026 on one laptop (Intel i5-13420H, RTX 4050 Laptop GPU
 
 - **On the processor**, the Fast model writes 7.9 tokens/s and starts after 710 ms. A follow-up question starts after
   424 ms instead of 3,396 ms, because Kairo keeps the earlier conversation in memory. This works only on the processor.
-- **Document search** takes 2.9 ms (95th percentile) over 25,000 passages and finds 99.0% of the true nearest matches.
-  This was measured on random vectors, so it says nothing about how good the results are on real documents.
+- **Document search** takes 2.9 ms (95th percentile) over 25,000 passages at 99.0% recall@10 (random-vector microbenchmark). On a 16-query bilingual EN/JA evaluation over Kairo's own repository documentation, the local RAG pipeline achieves **100% Recall@5** and **0.854 MRR**.
 
 [All measurements and how they were made](docs/BENCHMARKS.md)
 
@@ -60,8 +60,10 @@ Measured on 23 December 2026 on one laptop (Intel i5-13420H, RTX 4050 Laptop GPU
 - **The Fast model is poor at Japanese.** Kairo uses the Smart model for translations, and warns you when the Fast model
   has to answer instead.
 - **Tested on one laptop with an NVIDIA GPU.** Other DirectX 12 GPUs may work. NPUs are not supported.
-- **The document index is not encrypted**, and any program running under your Windows account can read it. The chat history
-  is encrypted, but only against other accounts.
+- **Local storage encryption applies per Windows account.** Chat history (`history.dat`) and the built-in SIMD fallback index
+  (`rag_index_fallback.dat`) are encrypted with Windows DPAPI (`DataProtectionScope.CurrentUser`), while native/Python Epzero
+  WAL snapshots live under `%LOCALAPPDATA%\Kairo` protected by user-profile NTFS ACLs. Any program running under your own
+  Windows account can read them.
 
 ## Learn more
 
