@@ -127,6 +127,19 @@ The daemon answers questions while the app or CLI indexes files, so several proc
 
 If the store cannot be obtained, the operation fails with a message and nothing changes. The store is never opened without the lock.
 
+### Interrupted document updates
+
+Before editing a source, the writer publishes `_kairo_change.json`. While that marker exists,
+readers bypass the cached totals and acquire the store before using the source list. The writer
+removes the marker after publishing the updated list. If a process exits early, the next owner
+rebuilds the list from per-chunk metadata, including the file fingerprint and indexing time.
+Older chunks without a stored fingerprint are reindexed on the next scan.
+
+With Epzero's `retire_ids` option, replacing a shortened file and removing obsolete chunks
+share a single journal record. For older releases, the marker records the old tail and a
+revision identifier. Recovery removes the tail only when the first new chunk proves that
+the replacement committed. Leave the marker in place when moving or restoring the store.
+
 ---
 
 ## 6. NPU Support Is Not Active

@@ -41,11 +41,11 @@ def test_count_reuses_totals_until_atomic_replacement(tmp_path, monkeypatch):
         os.utime(tmp, (1700000000, 1700000000))
         tmp.replace(bridge.manifest_path)
 
-    publish(["1"])
+    publish(["a#1"])
     assert bridge.count()["chunk_count"] == 1
     assert bridge.count()["chunk_count"] == 1
     assert reads == (1 if bridge.manifest_path.stat().st_ino else 2)
-    publish(["1", "2"])
+    publish(["a#1", "a#2"])
     assert bridge.count()["chunk_count"] == 2
     bridge.manifest_path.unlink()
     assert bridge.count() == {"ok": True, "chunk_count": 0, "source_count": 0}
@@ -163,6 +163,46 @@ def test_killed_holder_loses_no_acknowledged_write(spawn):
     assert b.call("health")["chunk_count"] == 30
 
 
+@pytest.mark.parametrize("previous_size,commit", [(2, True), (5, True), (5, False)])
+def test_restart_during_source_replacement(spawn, tmp_path, previous_size, commit):
+    first = spawn()
+    assert first.upsert("notes.md", previous_size, seed=1, text="obsolete")["ok"]
+    assert first.upsert("untouched.md", 1, seed=3, text="preserved")["ok"]
+    first.stop()
+    reader = spawn()
+    assert reader.call("count")["chunk_count"] == previous_size + 1
+    # Exit at the boundary between Epzero publication and Kairo housekeeping.
+    script = """
+import functools, os, sys
+sys.path.insert(0, sys.argv[1])
+from epzero_worker import EpzeroBridge, epzero
+original = epzero.Collection.add
+@functools.wraps(original)
+def interrupt(*args, **kwargs):
+    if sys.argv[3] == "commit":
+        original(*args, **kwargs)
+    os._exit(88)
+epzero.Collection.add = interrupt
+bridge = EpzeroBridge(sys.argv[2], 16)
+bridge.upsert(dict(source_file="notes.md", source_path="C:/notes.md", sha256="new",
+    chunks=[dict(chunk_index=i, text="current", embedding=[1.0]+[0.0]*15) for i in range(2)]))
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(WORKER.parent), str(tmp_path / "store"),
+                             "commit" if commit else "abort"], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 88, result.stderr
+    size = 2 if commit else previous_size
+    assert reader.call("count")["chunk_count"] == size + 1
+    sources = {s["source_file"]: s for s in reader.call("list_sources")["sources"]}
+    assert sources["notes.md"]["sha256"] == ("new" if commit else "1")
+    assert sources["notes.md"]["chunk_count"] == size
+    assert sources["untouched.md"]["sha256"] == "3"
+    absent, present = ("obsolete", "current") if commit else ("current", "obsolete")
+    assert reader.call("search", query_text=absent, mode="keyword", top_k=10)["hits"] == []
+    assert len(reader.call("search", query_text=present, mode="keyword", top_k=10)["hits"]) == size
+    assert reader.call("health")["chunk_count"] == size + 1
+    assert not (tmp_path / "store" / "_kairo_change.json").exists()
+
+
 def test_failed_replacement_keeps_the_previous_version(spawn):
     w = spawn()
     assert w.upsert("a.md", 5, text="original")["ok"]
@@ -188,6 +228,23 @@ def test_lost_or_corrupt_sidecar_is_rebuilt(spawn, tmp_path):
         assert w.call("remove_source", source_file="a.md")["removed"] == 4
         assert w.upsert("a.md", 4)["ok"]
         w.stop()
+
+
+@pytest.mark.parametrize("wrong", [["b.md#0", "b.md#1"], ["a.md#0", "a.md#0"], ["a.md#0", "a.md#9"]])
+def test_invalid_ids_with_matching_totals_do_not_remove_other_sources(spawn, tmp_path, wrong):
+    first = spawn()
+    assert first.upsert("a.md", 2, text="obsolete")["ok"]
+    assert first.upsert("b.md", 2, text="unrelated")["ok"]
+    first.stop()
+    sidecar = tmp_path / "store" / "_kairo_sources.json"
+    data = json.loads(sidecar.read_text(encoding="utf-8"))
+    data["a.md"]["doc_ids"] = wrong
+    sidecar.write_text(json.dumps(data), encoding="utf-8")
+    reader = spawn()
+    assert reader.call("remove_source", source_file="a.md")["removed"] == 2
+    hits = reader.call("search", query_text="unrelated", mode="keyword", top_k=5)["hits"]
+    assert [row["source_file"] for row in hits] == ["b.md", "b.md"]
+    assert reader.call("health")["chunk_count"] == 2
 
 
 def test_clear_erases_text_from_disk_and_other_processes(spawn, tmp_path):
@@ -220,6 +277,19 @@ def test_dense_search_is_close_to_exact(spawn):
         truth = set(np.argsort(-(vecs @ q))[:10].tolist())
         found += len(truth & {h["chunk_index"] for h in w.call("search", vector=q.tolist(), mode="dense", top_k=10)["hits"]})
     assert found / 300 >= 0.99
+
+
+def test_similarity_does_not_depend_on_embedding_scale(spawn):
+    worker = spawn()
+    assert worker.call("upsert", source_file="notes.md", chunks=[{
+        "chunk_index": 0, "text": "orchard", "embedding": [3, 4] + [0] * (DIM - 2)
+    }])["ok"]
+    assert not worker.call("search", mode="keyword", query_text="orchard", vector=[1])["ok"]
+    for mode in ("dense", "hybrid", "keyword"):
+        for scale in (0.25, 10, -2):
+            hits = worker.call("search", mode=mode, query_text="orchard",
+                               vector=[scale] + [0] * (DIM - 1))["hits"]
+            assert hits[0]["similarity"] == (0.6 if scale > 0 else -0.6)
 
 
 def test_handoff_is_quick(spawn):

@@ -16,12 +16,15 @@ silently overwrite each other's log.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import inspect
 import json
 import os
 import queue
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +38,7 @@ STALE_REQUEST_S = 60.0
 # Search beam width. Epzero's default (64) found only 24% of the true top 10 on 25,000 random
 # 384-d vectors; 2048 found 99% in about 3 ms, which is nothing next to the LLM's first token.
 SEARCH_EF = 2048
+SUPPORTS_RETIRE_IDS = "retire_ids" in inspect.signature(epzero.Collection.add).parameters
 
 
 class StoreLockedError(RuntimeError):
@@ -53,6 +57,7 @@ class EpzeroBridge:
         self.col: epzero.Collection | None = None
         # Track doc_ids per source_file in a lightweight sidecar index for O(1) delete & SHA-256 skip
         self.manifest_path = self.store_dir / "_kairo_sources.json"
+        self.pending_path = self.store_dir / "_kairo_change.json"
         self._count_cache: tuple[tuple[int, ...], int, int] | None = None
         self.sources: dict[str, dict[str, Any]] = {}
         self._dirty = False  # changes since the last checkpoint
@@ -95,16 +100,44 @@ class EpzeroBridge:
                     time.sleep(HANDOFF_POLL_S)
         finally:
             self._request_path.unlink(missing_ok=True)
-        self._load_sources()
+        try:
+            self._load_sources()
+        except Exception:
+            self.close()
+            raise
         return self.col
 
     def _load_sources(self) -> None:
+        if self.pending_path.exists():
+            self._finish_interrupted_change()
         sources = self._read_sources_file()
-        if sources is None or sum(v["chunk_count"] for v in sources.values()) != self.col.count():
+        if (sources is None or sum(v["chunk_count"] for v in sources.values()) != self.col.count()
+                or any(doc_id not in self.col._labels for v in sources.values() for doc_id in v["doc_ids"])):
             self.sources = self._rebuild_sources()
             self._save_sources()
         else:
             self.sources = sources
+
+    def _finish_interrupted_change(self) -> None:
+        """Older Epzero versions publish the new chunks before removing the tail."""
+        pending = json.loads(self.pending_path.read_text(encoding="utf-8"))
+        if not pending.get("retire_ids"):
+            return
+        # Only finish the removal if this exact add committed. A crash before
+        # add (or failed validation) must leave the previous document intact.
+        first = self.col.get_metadata(pending["first_id"]) or {}
+        if not pending.get("revision") or first.get("revision") != pending["revision"]:
+            return
+        source = first["source_file"].casefold()
+        obsolete = []
+        for doc_id in pending["retire_ids"]:
+            meta = self.col.get_metadata(doc_id) or {}
+            if meta.get("source_file", "").casefold() == source and meta.get("revision") != pending["revision"]:
+                obsolete.append(doc_id)
+        if obsolete:
+            self._dirty = True
+            self.col.remove(obsolete)
+            self.col.flush()
 
     def _rebuild_sources(self) -> dict[str, dict[str, Any]]:
         """Recover a lost or unreadable sidecar from the metadata stored with every chunk."""
@@ -116,10 +149,10 @@ class EpzeroBridge:
                 "source_file": name,
                 "source_path": str(meta.get("source_path", name)),
                 "source_type": str(meta.get("source_type", "doc")),
-                "sha256": "",  # unknown, so the next ingest re-reads the file
+                "sha256": str(meta.get("sha256", "")),  # older stores re-read the file once
                 "chunk_count": 0,
                 "doc_ids": [],
-                "indexed_utc": "",
+                "indexed_utc": str(meta.get("indexed_utc", "")),
             })
             entry["doc_ids"].append(doc_id)
             entry["chunk_count"] += 1
@@ -127,6 +160,8 @@ class EpzeroBridge:
 
     def _read_sources_file(self) -> dict[str, dict[str, Any]] | None:
         """Return None when a persisted collection needs its sidecar rebuilt."""
+        if self.pending_path.exists():
+            return None
         for attempt in range(5):
             try:
                 data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
@@ -147,7 +182,10 @@ class EpzeroBridge:
                         or chunk_count != len(ids)
                     ):
                         return None
-                    if not all(isinstance(doc_id, str) for doc_id in ids):
+                    # A count alone cannot detect a swapped source or duplicate
+                    # ID. Never use such a list to retire another file's chunks.
+                    if not all(isinstance(doc_id, str) and doc_id.rpartition("#")[0] == name
+                               for doc_id in ids) or len(set(ids)) != len(ids):
                         return None
                 return data
             except FileNotFoundError:
@@ -195,17 +233,38 @@ class EpzeroBridge:
             self.close()
         return waiting
 
-    def _save_sources(self) -> None:
-        tmp = self.manifest_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.sources, ensure_ascii=False, indent=2), encoding="utf-8")
+    @staticmethod
+    def _write_json(path: Path, data: dict) -> None:
+        tmp = path.with_suffix(".tmp")
+        # The complete source list is rewritten on every edit. Compact JSON
+        # avoids building indentation strings for every chunk in the store.
+        tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         for attempt in range(50):
             try:
-                tmp.replace(self.manifest_path)
+                tmp.replace(path)
                 return
             except PermissionError:  # Windows: another worker is reading the file right now
                 if attempt == 49:
                     raise
                 time.sleep(0.02)
+
+    def _save_sources(self) -> None:
+        self._write_json(self.manifest_path, self.sources)
+        self.pending_path.unlink(missing_ok=True)
+
+    @contextmanager
+    def _editing_sources(self, pending=None):
+        # Publish intent under the collection lock. Any interrupted edit makes
+        # the old manifest suspect, including replacements of the same size.
+        self._write_json(self.pending_path, pending or {})
+        self._dirty = True
+        try:
+            yield
+            self._save_sources()
+        except Exception:
+            # The next request must reconcile under the lock before reading.
+            self.close()
+            raise
 
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:
         op = req.get("op", "")
@@ -232,6 +291,8 @@ class EpzeroBridge:
 
     def _manifest_version(self) -> tuple[int, ...] | None:
         # Writers atomically replace the file, even when its length stays the same.
+        if self.pending_path.exists():
+            return None
         try:
             info = self.manifest_path.stat()
         except OSError:
@@ -284,20 +345,18 @@ class EpzeroBridge:
         source_type: str = req.get("source_type", "doc")
         sha256: str = req.get("sha256", "")
         chunks: list[dict[str, Any]] = req.get("chunks", [])
-        existing_key = self._find_source_key(source_file)
-        old_ids: list[str] = (self.sources.get(existing_key) or {}).get("doc_ids") or [] if existing_key is not None else []
-
         if not chunks:
-            if old_ids:
-                self._dirty = True
-                self.col.remove(old_ids)
-                self.col.flush()
-            if existing_key is not None:
-                self.sources.pop(existing_key, None)
-            self._save_sources()
+            self.remove_source(source_file)
             return {"ok": True, "added": 0, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2)}
 
+        existing_key = self._find_source_key(source_file)
+        old_ids = self.sources[existing_key]["doc_ids"] if existing_key is not None else []
         doc_ids = [f"{source_file}#{ch['chunk_index']}" for ch in chunks]
+        leftover = sorted(set(old_ids) - set(doc_ids))
+        indexed_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        pending = {}
+        if leftover and not SUPPORTS_RETIRE_IDS:
+            pending = {"first_id": doc_ids[0], "revision": uuid.uuid4().hex, "retire_ids": leftover}
         texts = [ch["text"] for ch in chunks]
         metadatas = [
             {
@@ -306,32 +365,31 @@ class EpzeroBridge:
                 "source_type": source_type,
                 "chunk_index": int(ch["chunk_index"]),
                 "text": ch["text"],
+                "sha256": sha256,
+                "indexed_utc": indexed_utc,
+                **({"revision": pending["revision"]} if pending else {}),
             }
             for ch in chunks
         ]
         arr = np.asarray([ch["embedding"] for ch in chunks], dtype=np.float32)
 
-        # add() validates first and replaces ids that already exist, so the previous version stays
-        # searchable until the new one is stored. Only then drop chunks the new version lacks.
-        self._dirty = True
-        self.col.add(doc_ids, arr, texts=texts, metadatas=metadatas)
-        leftover = sorted(set(old_ids) - set(doc_ids))
-        if leftover:
-            self.col.remove(leftover)
-        self.col.flush()
-
-        if existing_key is not None and existing_key != source_file:
-            self.sources.pop(existing_key, None)
-        self.sources[source_file] = {
-            "source_file": source_file,
-            "source_path": source_path,
-            "source_type": source_type,
-            "sha256": sha256,
-            "chunk_count": len(doc_ids),
-            "doc_ids": doc_ids,
-            "indexed_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }
-        self._save_sources()
+        with self._editing_sources(pending):
+            options = {"retire_ids": leftover} if SUPPORTS_RETIRE_IDS and leftover else {}
+            self.col.add(doc_ids, arr, texts=texts, metadatas=metadatas, **options)
+            if pending:
+                self.col.remove(leftover)
+            self.col.flush()
+            if existing_key is not None and existing_key != source_file:
+                self.sources.pop(existing_key)
+            self.sources[source_file] = {
+                "source_file": source_file,
+                "source_path": source_path,
+                "source_type": source_type,
+                "sha256": sha256,
+                "chunk_count": len(doc_ids),
+                "doc_ids": doc_ids,
+                "indexed_utc": indexed_utc,
+            }
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {"ok": True, "added": len(doc_ids), "elapsed_ms": elapsed_ms}
 
@@ -349,6 +407,8 @@ class EpzeroBridge:
         where = req.get("where")
 
         q_arr = np.asarray([q_vec_list], dtype=np.float32) if q_vec_list else None
+        if q_arr is not None and (q_arr.shape != (1, self.dim) or not np.isfinite(q_arr).all()):
+            raise ValueError(f"expected a query vector with {self.dim} finite values")
         q_texts = [query_text] if query_text else None
 
         effective_mode = mode
@@ -366,18 +426,24 @@ class EpzeroBridge:
         )
 
         hits = []
-        q_norm = q_arr[0] if q_arr is not None else None
+        # The UI and the RAG threshold use cosine, even for a keyword or
+        # fused ranking. Embeddings from external callers may not have unit norm.
+        query = q_arr[0].astype(np.float64) if q_arr is not None else None
+        if query is not None:
+            norm = np.linalg.norm(query)
+            if norm:
+                query /= norm
         for doc_id, score in run.get("q0", []):
             meta = self.col.get_metadata(doc_id) or {}
-            # Compute exact dense cosine similarity alongside RRF score for transparent UI display
             dense_sim = float(score)
-            if q_norm is not None:
-                try:
-                    dv = self.col.get_vector(doc_id)
-                    if dv is not None:
-                        dense_sim = float(np.dot(q_norm, np.asarray(dv, dtype=np.float32)))
-                except Exception:
-                    pass
+            if query is not None:
+                dense_sim = 0.0
+                dv = self.col.get_vector(doc_id)
+                if dv is not None:
+                    vector = np.asarray(dv, dtype=np.float64)
+                    length = np.linalg.norm(vector)
+                    if length:
+                        dense_sim = max(-1.0, min(1.0, float(np.dot(query, vector) / length)))
             hits.append(
                 {
                     "doc_id": doc_id,
@@ -398,13 +464,11 @@ class EpzeroBridge:
         existing_key = self._find_source_key(source_file)
         entry = self.sources.get(existing_key) if existing_key is not None else None
         removed = 0
-        if entry and entry.get("doc_ids"):
-            self._dirty = True
-            removed = int(self.col.remove(entry["doc_ids"]))
-            self.col.flush()
-        if existing_key is not None:
-            self.sources.pop(existing_key, None)
-        self._save_sources()
+        if entry:
+            with self._editing_sources():
+                removed = int(self.col.remove(entry["doc_ids"]))
+                self.col.flush()
+                self.sources.pop(existing_key)
         return {"ok": True, "removed": removed}
 
     def list_sources(self) -> dict[str, Any]:
@@ -440,13 +504,12 @@ class EpzeroBridge:
         """Remove every document while holding the lock, and rewrite the files without their text."""
         self._ensure_open()
         ids = list(self.col._labels)
-        if ids:
-            self._dirty = True
-            self.col.remove(ids)
-        self.sources = {}
-        self._save_sources()
-        self.col.compact()
-        self._dirty = False
+        with self._editing_sources():
+            if ids:
+                self.col.remove(ids)
+            self.sources = {}
+            self.col.compact()
+            self._dirty = False
         return {"ok": True, "removed": len(ids)}
 
     def close(self) -> None:
