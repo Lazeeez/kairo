@@ -376,6 +376,14 @@ switch (cmd)
         return resp.RagNote == null ? 0 : 1;
     }
 
+    case "mcp":
+    {
+        using var pipeline = new KairoPipeline();
+        var server = new KairoMcpServer(pipeline.Rag);
+        await server.RunAsync(Console.In, Console.Out);
+        return 0;
+    }
+
     case "diagnose":
     {
         string outPath = args.Length > 1 ? args[1] : Path.Combine(Directory.GetCurrentDirectory(), "kairo-diagnostics.zip");
@@ -404,6 +412,7 @@ switch (cmd)
               kairo rag-ingest <path>      Incrementally index PDF/code/markdown files or folders into Epzero
               kairo rag-ask <question>     Hybrid HNSW+BM25 RAG search & grounded streaming answer
               kairo rag-remove <filename>  Remove a source document from the Epzero vector store
+              kairo mcp                    Start local offline stdio MCP server (JSON-RPC 2.0) for Claude Code / Cursor
               kairo diagnose [out.zip]     Export a privacy-scrubbed post-release diagnostic support bundle
             """);
         return 0;

@@ -4,7 +4,8 @@
     ready for makeappx.exe & signtool.exe Authenticode signing.
 #>
 param(
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\publish\msix-staging")
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\publish\msix-staging"),
+    [string]$EpzeroDllPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,6 +18,36 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Publishing Kairo.App failed." }
 & $dotnet publish (Join-Path $root "src\Kairo.Daemon\Kairo.Daemon.csproj") -c Release -r win-x64 --self-contained false -o (Join-Path $OutDir "daemon")
 if ($LASTEXITCODE -ne 0) { throw "Publishing Kairo.Daemon failed." }
+& $dotnet publish (Join-Path $root "src\Kairo.Cli\Kairo.Cli.csproj") -c Release -r win-x64 --self-contained false -o (Join-Path $OutDir "cli")
+if ($LASTEXITCODE -ne 0) { throw "Publishing Kairo.Cli failed." }
+
+# Bundle native epzero_c.dll when available (zero-Python Tier-1 in-process C++20 HNSW+BM25+WAL RAG)
+$resolvedDll = $EpzeroDllPath
+if (-not $resolvedDll -and $env:KAIRO_EPZERO_DLL -and (Test-Path $env:KAIRO_EPZERO_DLL)) {
+    $resolvedDll = $env:KAIRO_EPZERO_DLL
+}
+if (-not $resolvedDll) {
+    $candidate = Join-Path $root "src\Kairo.App\bin\Release\net8.0-windows10.0.19041.0\epzero_c.dll"
+    if (Test-Path $candidate) { $resolvedDll = $candidate }
+}
+if (-not $resolvedDll) {
+    $siblingEpzero = Join-Path (Split-Path $root -Parent) "Epzero\engine\include\epzero\epzero_c.h"
+    $buildScript = Join-Path $root "scripts\Build-NativeEpzero.ps1"
+    if ((Test-Path $siblingEpzero) -and (Test-Path $buildScript)) {
+        Write-Host "Building native epzero_c.dll from sibling Epzero repository..."
+        & $buildScript -SkipCopy
+        $tempDll = Join-Path $env:TEMP "epzero-win-build\epzero_c.dll"
+        if (Test-Path $tempDll) { $resolvedDll = $tempDll }
+    }
+}
+if ($resolvedDll -and (Test-Path $resolvedDll)) {
+    foreach ($dest in @($OutDir, (Join-Path $OutDir "daemon"), (Join-Path $OutDir "cli"))) {
+        Copy-Item $resolvedDll -Destination (Join-Path $dest "epzero_c.dll") -Force
+    }
+    Write-Host "Bundled native epzero_c.dll into App, Daemon, and CLI staging folders."
+} else {
+    Write-Warning "epzero_c.dll not found; packaged Kairo will fall back to Python worker / DPAPI SIMD store."
+}
 Copy-Item (Join-Path $PSScriptRoot "Package.appxmanifest") -Destination (Join-Path $OutDir "AppxManifest.xml") -Force
 # Kairo looks for models\manifest.json next to, or above, its executable. The weights are not packaged.
 $modelsOut = Join-Path $OutDir "models"

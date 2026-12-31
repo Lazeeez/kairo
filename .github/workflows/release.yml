@@ -1,0 +1,32 @@
+name: release-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore and build Kairo.sln (Release)
+        run: dotnet build Kairo.sln -c Release -m:1 /nodeReuse:false
+      - name: Run xUnit test suite
+        run: dotnet test tests/Kairo.Tests/Kairo.Tests.csproj -c Release --no-build --verbosity minimal
+      - name: Stage MSIX release bundle
+        shell: pwsh
+        run: ./packaging/build-msix.ps1 -OutDir publish/msix-staging
+      - name: Archive release bundle
+        shell: pwsh
+        run: Compress-Archive -Path publish/msix-staging/* -DestinationPath Kairo-win-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kairo-win-x64
+          path: Kairo-win-x64.zip
