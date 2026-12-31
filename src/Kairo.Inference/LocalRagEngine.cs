@@ -153,6 +153,12 @@ public sealed class LocalRagEngine : IDisposable
     public bool EmbedderAvailable => _embedder.IsAvailable;
     public event Action<string>? OnAutoReindexed;
 
+    public LocalRagEngine(OnnxEmbeddingEngine embedder, IVectorStore store)
+    {
+        _embedder = embedder;
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+    }
+
     public LocalRagEngine(OnnxEmbeddingEngine embedder, string? storageDir = null, bool preferEpzero = true)
     {
         _embedder = embedder;
@@ -163,18 +169,28 @@ public sealed class LocalRagEngine : IDisposable
         string? fallbackReason = null;
         if (preferEpzero)
         {
-            string epzeroDir = Path.Combine(dir, "epzero_store");
-            var epz = new EpzeroVectorStore(epzeroDir);
-            if (epz.IsEpzeroActive)
+            string nativeDir = Path.Combine(dir, "epzero_native_store");
+            var native = new NativeEpzeroVectorStore(nativeDir);
+            if (native.IsAvailable)
             {
-                selected = epz;
+                selected = native;
             }
             else
             {
-                fallbackReason = $"Epzero could not start ({epz.StartError}); using the built-in store.";
-                if (File.Exists(Path.Combine(epzeroDir, "_kairo_sources.json")))
-                    fallbackReason += " Documents indexed with Epzero are intact but not searchable until it starts.";
-                epz.Dispose();
+                native.Dispose();
+                string epzeroDir = Path.Combine(dir, "epzero_store");
+                var epz = new EpzeroVectorStore(epzeroDir);
+                if (epz.IsEpzeroActive)
+                {
+                    selected = epz;
+                }
+                else
+                {
+                    fallbackReason = $"Epzero could not start ({epz.StartError}); using the built-in store.";
+                    if (File.Exists(Path.Combine(epzeroDir, "_kairo_sources.json")))
+                        fallbackReason += " Documents indexed with Epzero are intact but not searchable until it starts.";
+                    epz.Dispose();
+                }
             }
         }
         _store = selected ?? new InMemorySimdVectorStore(dir, fallbackReason);

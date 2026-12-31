@@ -197,6 +197,209 @@ public sealed class VectorStoreTests
         Assert.Equal("[{\"broken\":", File.ReadAllText(kept));
     }
 
+    [Fact]
+    public void FallbackStore_EncryptsAtRestAndMigratesLegacyPlaintextAndSurvivesCorruptDat()
+    {
+        // 1. DPAPI encrypted round-trip (no plaintext leakage on disk)
+        string dir1 = Temp.Dir();
+        try
+        {
+            string secretText = "confidential-tokyo-vram-marker-98765";
+            using (var store = new InMemorySimdVectorStore(dir1))
+            {
+                store.UpsertSource("secret.md", @"C:\secret.md", "doc", "abc123", Chunks(secretText, 2));
+                Assert.Equal(2, store.ChunkCount);
+            }
+
+            string datPath = Path.Combine(dir1, "rag_index_fallback.dat");
+            string jsonPath = Path.Combine(dir1, "rag_index_fallback.json");
+            Assert.True(File.Exists(datPath));
+            Assert.False(File.Exists(jsonPath));
+            Assert.DoesNotContain(secretText, Encoding.UTF8.GetString(File.ReadAllBytes(datPath)));
+
+            using (var reopened = new InMemorySimdVectorStore(dir1))
+            {
+                Assert.Equal(2, reopened.ChunkCount);
+                var src = Assert.Single(reopened.ListSources());
+                Assert.Equal("secret.md", src.SourceFile);
+                var (hits, _, _) = reopened.Search(null, secretText, topK: 2, mode: "keyword");
+                Assert.NotEmpty(hits);
+                Assert.Contains(secretText, hits[0].Text);
+            }
+
+            // 2. Corrupt .dat resilience: preserves unreadable bytes and recovers cleanly
+            byte[] corrupt = [0xDE, 0xAD, 0xBE, 0xEF, 0x42];
+            File.WriteAllBytes(datPath, corrupt);
+            using (var recovered = new InMemorySimdVectorStore(dir1))
+            {
+                Assert.Equal(0, recovered.ChunkCount);
+                string archived = Assert.Single(Directory.GetFiles(dir1, "rag_index_fallback.dat.corrupt-*"));
+                Assert.Equal(corrupt, File.ReadAllBytes(archived));
+                recovered.UpsertSource("fresh.md", @"C:\fresh.md", "doc", "fff", Chunks("fresh content", 1));
+                Assert.Equal(1, recovered.ChunkCount);
+            }
+        }
+        finally { Directory.Delete(dir1, recursive: true); }
+
+        // 3. One-way migration from legacy plaintext rag_index_fallback.json
+        string dir2 = Temp.Dir();
+        try
+        {
+            string legacyMarker = "legacy-plaintext-rag-entry-54321";
+            string legacyPath = Path.Combine(dir2, "rag_index_fallback.json");
+            string datPath = Path.Combine(dir2, "rag_index_fallback.dat");
+            var legacyPayload = new[]
+            {
+                new
+                {
+                    SourceFile = "legacy.md",
+                    SourcePath = @"C:\legacy.md",
+                    SourceType = "doc",
+                    Sha256 = "deadbeef",
+                    ChunkIndex = 0,
+                    Text = legacyMarker,
+                    Embedding = Enumerable.Repeat(0.05f, 16).ToArray(),
+                    IndexedUtc = "2026-01-01T00:00:00Z"
+                }
+            };
+            File.WriteAllText(legacyPath, JsonSerializer.Serialize(legacyPayload));
+
+            using var migrated = new InMemorySimdVectorStore(dir2);
+            Assert.False(File.Exists(legacyPath));
+            Assert.True(File.Exists(datPath));
+            Assert.DoesNotContain(legacyMarker, Encoding.UTF8.GetString(File.ReadAllBytes(datPath)));
+            Assert.Equal(1, migrated.ChunkCount);
+            Assert.Equal("legacy.md", Assert.Single(migrated.ListSources()).SourceFile);
+        }
+        finally { Directory.Delete(dir2, recursive: true); }
+    }
+
+    [Fact]
+    public void NativeEpzeroStore_UnavailableWithoutDllReturnsFalseCleanly()
+    {
+        string dir = Temp.Dir();
+        try
+        {
+            string missingDll = Path.Combine(dir, "missing_epzero_c.dll");
+            using var store = new NativeEpzeroVectorStore(dir, dim: 16, dllPath: missingDll);
+            Assert.False(store.IsAvailable);
+            Assert.False(store.IsEpzeroActive);
+            Assert.Equal(0, store.ChunkCount);
+            Assert.False(string.IsNullOrWhiteSpace(store.StartError));
+            Assert.False(store.GetHealth().IsEpzeroActive);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void NativeEpzeroStore_FullLifecycleWalPersistenceAndNormalizedCosine()
+    {
+        string dir = Temp.Dir();
+        try
+        {
+            const int dim = 16;
+            static float[] ScaledBasis(int index, float scale)
+            {
+                var v = new float[dim];
+                v[index] = scale;
+                return v;
+            }
+
+            using (var store = new NativeEpzeroVectorStore(dir, dim: dim))
+            {
+                // Gracefully no-op in CI when epzero_c.dll is not present.
+                if (!store.IsAvailable) return;
+
+                Assert.True(store.IsEpzeroActive);
+                Assert.Equal("Epzero Native C++20 (epzero_c.dll)", store.BackendName);
+                Assert.False(string.IsNullOrWhiteSpace(store.Version));
+
+                // Upsert non-unit vectors (scale=5.0) to verify float64 cosine normalization.
+                var (added1, _) = store.UpsertSource("Spec.md", @"C:\docs\Spec.md", "doc", "sha-spec-1",
+                [
+                    new RagChunkPayload(0, "Thermal guard triggers ERR_NVML_82C at 82C", ScaledBasis(0, 5.0f)),
+                    new RagChunkPayload(1, "Legacy tail chunk to be retired on update", ScaledBasis(1, 5.0f))
+                ]);
+                Assert.Equal(2, added1);
+
+                var (added2, _) = store.UpsertSource("TokyoSync.md", "TokyoSync.md", "meeting", "sha-meet-1",
+                [
+                    new RagChunkPayload(0, "東京定例: マイナンバーや社外秘データはローカル処理に限定", ScaledBasis(2, 3.0f))
+                ]);
+                Assert.Equal(1, added2);
+                Assert.Equal(3, store.ChunkCount);
+
+                // Case-insensitive source update retires stale chunk #1 cleanly.
+                var (added3, _) = store.UpsertSource("spec.md", @"C:\docs\Spec.md", "doc", "sha-spec-2",
+                [
+                    new RagChunkPayload(0, "Thermal guard triggers ERR_NVML_82C at 82C updated", ScaledBasis(0, 5.0f))
+                ]);
+                Assert.Equal(1, added3);
+                Assert.Equal(2, store.ChunkCount);
+                Assert.Equal(2, store.ListSources().Count);
+
+                // Invalid vector dimension must fail cleanly without corrupting stored chunks.
+                Assert.Throws<VectorStoreException>(() =>
+                    store.UpsertSource("bad.md", @"C:\bad.md", "doc", "bad", [new RagChunkPayload(0, "bad", new float[4])]));
+                Assert.Equal(2, store.ChunkCount);
+
+                // Dense search with scaled query vector -> normalized cosine must be ~1.0 (not 25.0).
+                var (denseHits, _, denseMode) = store.Search(ScaledBasis(0, 4.0f), "", topK: 2, mode: "dense");
+                Assert.Equal("dense", denseMode);
+                Assert.NotEmpty(denseHits);
+                Assert.Equal("spec.md", denseHits[0].SourceFile);
+                Assert.InRange(denseHits[0].Similarity, 0.999, 1.0);
+
+                // Hybrid search (dense + BM25 RRF)
+                var (hybridHits, _, hybridMode) = store.Search(ScaledBasis(0, 2.0f), "ERR_NVML_82C thermal guard", topK: 2, mode: "hybrid");
+                Assert.Equal("hybrid", hybridMode);
+                Assert.NotEmpty(hybridHits);
+                Assert.Equal("spec.md", hybridHits[0].SourceFile);
+                Assert.InRange(hybridHits[0].Similarity, 0.999, 1.0);
+                Assert.True(hybridHits[0].RrfScore > 0);
+
+                // Source-type filtering on keyword/hybrid search
+                var (meetingHits, _, _) = store.Search(ScaledBasis(2, 1.0f), "マイナンバー", topK: 2, mode: "hybrid", sourceTypeFilter: "meeting");
+                var meetingHit = Assert.Single(meetingHits);
+                Assert.Equal("TokyoSync.md", meetingHit.SourceFile);
+                Assert.Equal("meeting", meetingHit.SourceType);
+
+                var health = store.GetHealth();
+                Assert.True(health.IsEpzeroActive);
+                Assert.True(health.IsDurable);
+                Assert.Equal(2, health.ChunkCount);
+                Assert.Equal(2, health.SourceCount);
+                Assert.Equal("Epzero Native C++20 (epzero_c.dll)", health.Backend);
+
+                Assert.True(store.Compact() >= 0);
+            }
+
+            // Reopen from disk to verify WAL + snapshot persistence and live_labels source rebuild.
+            using (var reopened = new NativeEpzeroVectorStore(dir, dim: dim))
+            {
+                Assert.True(reopened.IsAvailable);
+                Assert.Equal(2, reopened.ChunkCount);
+                var sources = reopened.ListSources();
+                Assert.Equal(2, sources.Count);
+                Assert.Contains(sources, s => s.SourceFile == "spec.md" && s.Sha256 == "sha-spec-2" && s.ChunkCount == 1);
+                Assert.Contains(sources, s => s.SourceFile == "TokyoSync.md" && s.SourceType == "meeting" && s.ChunkCount == 1);
+
+                var (hitsAfterReopen, _, _) = reopened.Search(ScaledBasis(0, 1.0f), "ERR_NVML_82C", topK: 1, mode: "hybrid");
+                Assert.Equal("spec.md", Assert.Single(hitsAfterReopen).SourceFile);
+
+                // Case-insensitive RemoveSource
+                Assert.Equal(1, reopened.RemoveSource("SPEC.MD"));
+                Assert.Equal(1, reopened.ChunkCount);
+                Assert.Equal("TokyoSync.md", Assert.Single(reopened.ListSources()).SourceFile);
+
+                reopened.Clear();
+                Assert.Equal(0, reopened.ChunkCount);
+                Assert.Empty(reopened.ListSources());
+            }
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [RequiresEpzeroFact]
     public void EpzeroStore_TwoProcessesKeepEachOthersDocuments()
     {

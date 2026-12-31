@@ -1,0 +1,640 @@
+{
+  "dataset": "kairo_bilingual_workspace_rag_v1",
+  "encoder": "multilingual_e5_small_uint8.onnx",
+  "embedding_dim": 384,
+  "vector_store_backend": "epzero_c.dll ctypes (1.4.0)",
+  "corpus_files": 12,
+  "total_chunks": 29,
+  "query_count": 16,
+  "encode_total_ms": 920.2,
+  "index_total_ms": 24.52,
+  "dense": {
+    "recall_at_1": 0.9375,
+    "recall_at_5": 0.9375,
+    "mrr_at_10": 0.9479,
+    "mean_latency_ms": 0.081,
+    "p50_latency_ms": 0.064,
+    "p95_latency_ms": 0.139,
+    "by_language": {
+      "en": {
+        "count": 10,
+        "recall_at_1": 0.9,
+        "recall_at_5": 0.9,
+        "mrr_at_10": 0.9167
+      },
+      "ja": {
+        "count": 6,
+        "recall_at_1": 1.0,
+        "recall_at_5": 1.0,
+        "mrr_at_10": 1.0
+      }
+    },
+    "per_query": [
+      {
+        "id": "q01_en_vram_code",
+        "lang": "en",
+        "category": "code_exact",
+        "expected_sources": [
+          "VramBudgetRouter.cs"
+        ],
+        "top5_sources": [
+          "VramBudgetRouter.cs",
+          "architecture_overview.md",
+          "incident_2026_10_wal_recovery.md",
+          "incident_2026_09_wasapi_clipping.md",
+          "privacy_compliance_jp.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.153
+      },
+      {
+        "id": "q02_en_pipe_acl",
+        "lang": "en",
+        "category": "code_exact",
+        "expected_sources": [
+          "NamedPipeSecurity.cs"
+        ],
+        "top5_sources": [
+          "NamedPipeSecurity.cs",
+          "privacy_compliance_jp.md",
+          "deployment_runbook.md",
+          "VramBudgetRouter.cs",
+          "incident_2026_09_wasapi_clipping.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.114
+      },
+      {
+        "id": "q03_en_three_tier_rag",
+        "lang": "en",
+        "category": "architecture",
+        "expected_sources": [
+          "architecture_overview.md"
+        ],
+        "top5_sources": [
+          "architecture_overview.md",
+          "release_checklist_v4_2.md",
+          "api_contract_v4.yaml",
+          "incident_2026_10_wal_recovery.md",
+          "onnx_quantization_guide.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.102
+      },
+      {
+        "id": "q04_en_api_timeout",
+        "lang": "en",
+        "category": "api_exact",
+        "expected_sources": [
+          "api_contract_v4.yaml"
+        ],
+        "top5_sources": [
+          "api_contract_v4.yaml",
+          "privacy_compliance_jp.md",
+          "deployment_runbook.md",
+          "incident_2026_09_wasapi_clipping.md",
+          "release_checklist_v4_2.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.1
+      },
+      {
+        "id": "q05_en_rollback_runbook",
+        "lang": "en",
+        "category": "runbook",
+        "expected_sources": [
+          "deployment_runbook.md"
+        ],
+        "top5_sources": [
+          "deployment_runbook.md",
+          "incident_2026_09_wasapi_clipping.md",
+          "release_checklist_v4_2.md",
+          "architecture_overview.md",
+          "privacy_compliance_jp.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.134
+      },
+      {
+        "id": "q06_en_wasapi_incident",
+        "lang": "en",
+        "category": "incident_exact",
+        "expected_sources": [
+          "incident_2026_09_wasapi_clipping.md"
+        ],
+        "top5_sources": [
+          "incident_2026_09_wasapi_clipping.md",
+          "VramBudgetRouter.cs",
+          "incident_2026_10_wal_recovery.md",
+          "api_contract_v4.yaml",
+          "architecture_overview.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.108
+      },
+      {
+        "id": "q07_en_wal_incident",
+        "lang": "en",
+        "category": "incident_exact",
+        "expected_sources": [
+          "incident_2026_10_wal_recovery.md"
+        ],
+        "top5_sources": [
+          "incident_2026_10_wal_recovery.md",
+          "incident_2026_09_wasapi_clipping.md",
+          "VramBudgetRouter.cs",
+          "architecture_overview.md",
+          "api_contract_v4.yaml"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.053
+      },
+      {
+        "id": "q08_en_e5_quantization",
+        "lang": "en",
+        "category": "ml_guide",
+        "expected_sources": [
+          "onnx_quantization_guide.md"
+        ],
+        "top5_sources": [
+          "onnx_quantization_guide.md",
+          "api_contract_v4.yaml",
+          "incident_2026_09_wasapi_clipping.md",
+          "VramBudgetRouter.cs",
+          "incident_2026_10_wal_recovery.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.07
+      },
+      {
+        "id": "q09_ja_privacy_meeting",
+        "lang": "ja",
+        "category": "ja_meeting",
+        "expected_sources": [
+          "meeting_tokyo_2026_10_privacy.md"
+        ],
+        "top5_sources": [
+          "meeting_tokyo_2026_10_privacy.md",
+          "privacy_compliance_jp.md",
+          "release_checklist_v4_2.md",
+          "api_contract_v4.yaml",
+          "VramBudgetRouter.cs"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.079
+      },
+      {
+        "id": "q10_ja_localization_meeting",
+        "lang": "ja",
+        "category": "ja_meeting",
+        "expected_sources": [
+          "meeting_tokyo_2026_11_localization.md"
+        ],
+        "top5_sources": [
+          "meeting_tokyo_2026_11_localization.md",
+          "privacy_compliance_jp.md",
+          "VramBudgetRouter.cs",
+          "onnx_quantization_guide.md",
+          "api_contract_v4.yaml"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.058
+      },
+      {
+        "id": "q11_ja_to_en_wasapi",
+        "lang": "ja",
+        "category": "cross_lingual_ja_en",
+        "expected_sources": [
+          "incident_2026_09_wasapi_clipping.md"
+        ],
+        "top5_sources": [
+          "incident_2026_09_wasapi_clipping.md",
+          "meeting_tokyo_2026_10_privacy.md",
+          "privacy_compliance_jp.md",
+          "architecture_overview.md",
+          "meeting_tokyo_2026_11_localization.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.054
+      },
+      {
+        "id": "q12_ja_to_en_pipe",
+        "lang": "ja",
+        "category": "cross_lingual_ja_en",
+        "expected_sources": [
+          "NamedPipeSecurity.cs"
+        ],
+        "top5_sources": [
+          "NamedPipeSecurity.cs",
+          "privacy_compliance_jp.md",
+          "meeting_tokyo_2026_11_localization.md",
+          "meeting_tokyo_2026_10_privacy.md",
+          "deployment_runbook.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.055
+      },
+      {
+        "id": "q13_ja_to_en_rollback",
+        "lang": "ja",
+        "category": "cross_lingual_ja_en",
+        "expected_sources": [
+          "deployment_runbook.md"
+        ],
+        "top5_sources": [
+          "deployment_runbook.md",
+          "privacy_compliance_jp.md",
+          "meeting_tokyo_2026_11_localization.md",
+          "release_checklist_v4_2.md",
+          "VramBudgetRouter.cs"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.051
+      },
+      {
+        "id": "q14_en_to_ja_dpapi_meeting",
+        "lang": "en",
+        "category": "cross_lingual_en_ja",
+        "expected_sources": [
+          "meeting_tokyo_2026_10_privacy.md"
+        ],
+        "top5_sources": [
+          "privacy_compliance_jp.md",
+          "architecture_overview.md",
+          "incident_2026_10_wal_recovery.md",
+          "api_contract_v4.yaml",
+          "incident_2026_09_wasapi_clipping.md"
+        ],
+        "first_relevant_rank": 6,
+        "reciprocal_rank": 0.1667,
+        "latency_ms": 0.05
+      },
+      {
+        "id": "q15_ja_appi_compliance",
+        "lang": "ja",
+        "category": "bilingual_compliance",
+        "expected_sources": [
+          "privacy_compliance_jp.md"
+        ],
+        "top5_sources": [
+          "privacy_compliance_jp.md",
+          "NamedPipeSecurity.cs",
+          "meeting_tokyo_2026_10_privacy.md",
+          "api_contract_v4.yaml",
+          "release_checklist_v4_2.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.057
+      },
+      {
+        "id": "q16_en_release_checklist",
+        "lang": "en",
+        "category": "release_ops",
+        "expected_sources": [
+          "release_checklist_v4_2.md"
+        ],
+        "top5_sources": [
+          "release_checklist_v4_2.md",
+          "privacy_compliance_jp.md",
+          "api_contract_v4.yaml",
+          "architecture_overview.md",
+          "deployment_runbook.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.05
+      }
+    ]
+  },
+  "hybrid": {
+    "recall_at_1": 0.9375,
+    "recall_at_5": 1.0,
+    "mrr_at_10": 0.9688,
+    "mean_latency_ms": 0.076,
+    "p50_latency_ms": 0.069,
+    "p95_latency_ms": 0.1,
+    "by_language": {
+      "en": {
+        "count": 10,
+        "recall_at_1": 0.9,
+        "recall_at_5": 1.0,
+        "mrr_at_10": 0.95
+      },
+      "ja": {
+        "count": 6,
+        "recall_at_1": 1.0,
+        "recall_at_5": 1.0,
+        "mrr_at_10": 1.0
+      }
+    },
+    "per_query": [
+      {
+        "id": "q01_en_vram_code",
+        "lang": "en",
+        "category": "code_exact",
+        "expected_sources": [
+          "VramBudgetRouter.cs"
+        ],
+        "top5_sources": [
+          "VramBudgetRouter.cs",
+          "deployment_runbook.md",
+          "incident_2026_10_wal_recovery.md",
+          "architecture_overview.md",
+          "privacy_compliance_jp.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.134
+      },
+      {
+        "id": "q02_en_pipe_acl",
+        "lang": "en",
+        "category": "code_exact",
+        "expected_sources": [
+          "NamedPipeSecurity.cs"
+        ],
+        "top5_sources": [
+          "NamedPipeSecurity.cs",
+          "VramBudgetRouter.cs",
+          "architecture_overview.md",
+          "api_contract_v4.yaml",
+          "privacy_compliance_jp.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.07
+      },
+      {
+        "id": "q03_en_three_tier_rag",
+        "lang": "en",
+        "category": "architecture",
+        "expected_sources": [
+          "architecture_overview.md"
+        ],
+        "top5_sources": [
+          "architecture_overview.md",
+          "release_checklist_v4_2.md",
+          "incident_2026_10_wal_recovery.md",
+          "api_contract_v4.yaml",
+          "deployment_runbook.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.08
+      },
+      {
+        "id": "q04_en_api_timeout",
+        "lang": "en",
+        "category": "api_exact",
+        "expected_sources": [
+          "api_contract_v4.yaml"
+        ],
+        "top5_sources": [
+          "api_contract_v4.yaml",
+          "privacy_compliance_jp.md",
+          "incident_2026_09_wasapi_clipping.md",
+          "architecture_overview.md",
+          "onnx_quantization_guide.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.067
+      },
+      {
+        "id": "q05_en_rollback_runbook",
+        "lang": "en",
+        "category": "runbook",
+        "expected_sources": [
+          "deployment_runbook.md"
+        ],
+        "top5_sources": [
+          "deployment_runbook.md",
+          "release_checklist_v4_2.md",
+          "architecture_overview.md",
+          "incident_2026_09_wasapi_clipping.md",
+          "privacy_compliance_jp.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.068
+      },
+      {
+        "id": "q06_en_wasapi_incident",
+        "lang": "en",
+        "category": "incident_exact",
+        "expected_sources": [
+          "incident_2026_09_wasapi_clipping.md"
+        ],
+        "top5_sources": [
+          "incident_2026_09_wasapi_clipping.md",
+          "incident_2026_10_wal_recovery.md",
+          "privacy_compliance_jp.md",
+          "architecture_overview.md",
+          "meeting_tokyo_2026_11_localization.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.065
+      },
+      {
+        "id": "q07_en_wal_incident",
+        "lang": "en",
+        "category": "incident_exact",
+        "expected_sources": [
+          "incident_2026_10_wal_recovery.md"
+        ],
+        "top5_sources": [
+          "incident_2026_10_wal_recovery.md",
+          "incident_2026_09_wasapi_clipping.md",
+          "architecture_overview.md",
+          "release_checklist_v4_2.md",
+          "VramBudgetRouter.cs"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.066
+      },
+      {
+        "id": "q08_en_e5_quantization",
+        "lang": "en",
+        "category": "ml_guide",
+        "expected_sources": [
+          "onnx_quantization_guide.md"
+        ],
+        "top5_sources": [
+          "onnx_quantization_guide.md",
+          "api_contract_v4.yaml",
+          "VramBudgetRouter.cs",
+          "deployment_runbook.md",
+          "architecture_overview.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.077
+      },
+      {
+        "id": "q09_ja_privacy_meeting",
+        "lang": "ja",
+        "category": "ja_meeting",
+        "expected_sources": [
+          "meeting_tokyo_2026_10_privacy.md"
+        ],
+        "top5_sources": [
+          "meeting_tokyo_2026_10_privacy.md",
+          "privacy_compliance_jp.md",
+          "release_checklist_v4_2.md",
+          "api_contract_v4.yaml",
+          "meeting_tokyo_2026_11_localization.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.089
+      },
+      {
+        "id": "q10_ja_localization_meeting",
+        "lang": "ja",
+        "category": "ja_meeting",
+        "expected_sources": [
+          "meeting_tokyo_2026_11_localization.md"
+        ],
+        "top5_sources": [
+          "meeting_tokyo_2026_11_localization.md",
+          "onnx_quantization_guide.md",
+          "VramBudgetRouter.cs",
+          "privacy_compliance_jp.md",
+          "meeting_tokyo_2026_10_privacy.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.077
+      },
+      {
+        "id": "q11_ja_to_en_wasapi",
+        "lang": "ja",
+        "category": "cross_lingual_ja_en",
+        "expected_sources": [
+          "incident_2026_09_wasapi_clipping.md"
+        ],
+        "top5_sources": [
+          "incident_2026_09_wasapi_clipping.md",
+          "meeting_tokyo_2026_11_localization.md",
+          "meeting_tokyo_2026_10_privacy.md",
+          "architecture_overview.md",
+          "NamedPipeSecurity.cs"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.065
+      },
+      {
+        "id": "q12_ja_to_en_pipe",
+        "lang": "ja",
+        "category": "cross_lingual_ja_en",
+        "expected_sources": [
+          "NamedPipeSecurity.cs"
+        ],
+        "top5_sources": [
+          "NamedPipeSecurity.cs",
+          "meeting_tokyo_2026_10_privacy.md",
+          "privacy_compliance_jp.md",
+          "meeting_tokyo_2026_11_localization.md",
+          "deployment_runbook.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.064
+      },
+      {
+        "id": "q13_ja_to_en_rollback",
+        "lang": "ja",
+        "category": "cross_lingual_ja_en",
+        "expected_sources": [
+          "deployment_runbook.md"
+        ],
+        "top5_sources": [
+          "deployment_runbook.md",
+          "privacy_compliance_jp.md",
+          "meeting_tokyo_2026_11_localization.md",
+          "meeting_tokyo_2026_10_privacy.md",
+          "release_checklist_v4_2.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.068
+      },
+      {
+        "id": "q14_en_to_ja_dpapi_meeting",
+        "lang": "en",
+        "category": "cross_lingual_en_ja",
+        "expected_sources": [
+          "meeting_tokyo_2026_10_privacy.md"
+        ],
+        "top5_sources": [
+          "architecture_overview.md",
+          "meeting_tokyo_2026_10_privacy.md",
+          "privacy_compliance_jp.md",
+          "deployment_runbook.md",
+          "api_contract_v4.yaml"
+        ],
+        "first_relevant_rank": 2,
+        "reciprocal_rank": 0.5,
+        "latency_ms": 0.083
+      },
+      {
+        "id": "q15_ja_appi_compliance",
+        "lang": "ja",
+        "category": "bilingual_compliance",
+        "expected_sources": [
+          "privacy_compliance_jp.md"
+        ],
+        "top5_sources": [
+          "privacy_compliance_jp.md",
+          "meeting_tokyo_2026_10_privacy.md",
+          "release_checklist_v4_2.md",
+          "NamedPipeSecurity.cs",
+          "api_contract_v4.yaml"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.076
+      },
+      {
+        "id": "q16_en_release_checklist",
+        "lang": "en",
+        "category": "release_ops",
+        "expected_sources": [
+          "release_checklist_v4_2.md"
+        ],
+        "top5_sources": [
+          "release_checklist_v4_2.md",
+          "privacy_compliance_jp.md",
+          "architecture_overview.md",
+          "api_contract_v4.yaml",
+          "deployment_runbook.md"
+        ],
+        "first_relevant_rank": 1,
+        "reciprocal_rank": 1.0,
+        "latency_ms": 0.067
+      }
+    ]
+  },
+  "delta_hybrid_minus_dense": {
+    "recall_at_1": 0.0,
+    "recall_at_5": 0.0625,
+    "mrr_at_10": 0.0209
+  }
+}

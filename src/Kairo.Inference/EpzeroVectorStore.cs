@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Kairo.Core;
@@ -385,13 +386,17 @@ public sealed class EpzeroVectorStore : IVectorStore
 
 /// <summary>
 /// Zero-dependency hardware-SIMD (<see cref="Vector{T}"/>) + BM25 Hybrid RRF fallback vector store
-/// used automatically if Python/Epzero is not installed on the target machine.
+/// used automatically if neither native <c>epzero_c.dll</c> nor Python/Epzero is available.
+/// Persists chunks to DPAPI-encrypted <c>rag_index_fallback.dat</c> scoped to the current Windows user.
 /// </summary>
 public sealed class InMemorySimdVectorStore : IVectorStore
 {
     private sealed record StoredChunk(string SourceFile, string SourcePath, string SourceType, string Sha256, int ChunkIndex, string Text, float[] Embedding, string IndexedUtc);
 
+    private static readonly byte[] DpapiEntropy = "Kairo.RagFallback.v1"u8.ToArray();
+
     private readonly string _indexPath;
+    private readonly string _legacyPlaintextPath;
     private readonly string? _reason;
     private readonly Mutex _mutex;
     private readonly List<StoredChunk> _chunks = [];
@@ -401,15 +406,23 @@ public sealed class InMemorySimdVectorStore : IVectorStore
     public bool IsEpzeroActive => false;
     public int ChunkCount => Locked(() => _chunks.Count);
 
-    /// <param name="storageDir">Folder holding <c>rag_index_fallback.json</c>.</param>
+    /// <param name="storageDir">Folder holding DPAPI-encrypted <c>rag_index_fallback.dat</c>.</param>
     /// <param name="reason">Why Epzero is not in use, shown in the store's health line.</param>
     public InMemorySimdVectorStore(string storageDir, string? reason = null)
     {
         Directory.CreateDirectory(storageDir);
-        _indexPath = Path.GetFullPath(Path.Combine(storageDir, "rag_index_fallback.json"));
+        string fullDir = Path.GetFullPath(storageDir);
+        _indexPath = Path.Combine(fullDir, "rag_index_fallback.dat");
+        _legacyPlaintextPath = Path.Combine(fullDir, "rag_index_fallback.json");
         _reason = reason;
-        byte[] id = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(_indexPath.ToUpperInvariant()));
+        byte[] id = SHA256.HashData(Encoding.UTF8.GetBytes(_indexPath.ToUpperInvariant()));
         _mutex = new Mutex(false, @"Local\Kairo.RagFallback." + Convert.ToHexString(id, 0, 8));
+
+        // Eagerly migrate legacy plaintext rag_index_fallback.json under the cross-process lock.
+        if (File.Exists(_legacyPlaintextPath))
+        {
+            try { Locked(() => 0); } catch (VectorStoreException) { }
+        }
     }
 
     /// <summary>
@@ -528,7 +541,8 @@ public sealed class InMemorySimdVectorStore : IVectorStore
     public void Clear() => Locked(() =>
     {
         _chunks.Clear();
-        File.Delete(_indexPath);
+        if (File.Exists(_indexPath)) File.Delete(_indexPath);
+        if (File.Exists(_legacyPlaintextPath)) File.Delete(_legacyPlaintextPath);
         _loadedVersion = default;
         return 0;
     });
@@ -568,9 +582,7 @@ public sealed class InMemorySimdVectorStore : IVectorStore
 
     private void Save()
     {
-        string tmp = _indexPath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_chunks));
-        File.Move(tmp, _indexPath, overwrite: true);
+        WriteEncryptedChunks(_indexPath, _chunks);
         _loadedVersion = CurrentVersion();
     }
 
@@ -582,6 +594,8 @@ public sealed class InMemorySimdVectorStore : IVectorStore
 
     private void ReloadIfChanged()
     {
+        MigrateLegacyPlaintextLocked();
+
         var version = CurrentVersion();
         if (version == _loadedVersion) return;
         _chunks.Clear();
@@ -589,15 +603,91 @@ public sealed class InMemorySimdVectorStore : IVectorStore
         {
             try
             {
-                _chunks.AddRange(JsonSerializer.Deserialize<List<StoredChunk>>(File.ReadAllText(_indexPath)) ?? []);
+                _chunks.AddRange(ReadEncryptedChunks(_indexPath));
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is CryptographicException or JsonException)
             {
                 // Keep the unreadable file for recovery instead of overwriting it with an empty index.
-                File.Move(_indexPath, _indexPath + $".corrupt-{DateTime.UtcNow:yyyyMMddHHmmss}", overwrite: true);
+                ArchiveCorruptFile(_indexPath);
                 version = default;
             }
         }
         _loadedVersion = version;
     }
+
+    // One-way migration from legacy plaintext rag_index_fallback.json to DPAPI-encrypted rag_index_fallback.dat.
+    // The plaintext file is removed only after encrypted write + readback verification succeed.
+    private void MigrateLegacyPlaintextLocked()
+    {
+        if (!File.Exists(_legacyPlaintextPath)) return;
+
+        List<StoredChunk> legacy;
+        try
+        {
+            legacy = JsonSerializer.Deserialize<List<StoredChunk>>(File.ReadAllText(_legacyPlaintextPath, Encoding.UTF8)) ?? [];
+        }
+        catch (JsonException)
+        {
+            ArchiveCorruptFile(_legacyPlaintextPath);
+            return;
+        }
+
+        List<StoredChunk> existing = [];
+        if (File.Exists(_indexPath))
+        {
+            try
+            {
+                existing = ReadEncryptedChunks(_indexPath);
+            }
+            catch (Exception ex) when (ex is CryptographicException or JsonException)
+            {
+                ArchiveCorruptFile(_indexPath);
+            }
+        }
+
+        var merged = new List<StoredChunk>(existing);
+        var seen = new HashSet<(string SourceFile, int ChunkIndex)>(
+            existing.Select(c => (c.SourceFile.ToUpperInvariant(), c.ChunkIndex)));
+        foreach (var ch in legacy)
+        {
+            if (seen.Add((ch.SourceFile.ToUpperInvariant(), ch.ChunkIndex)))
+                merged.Add(ch);
+        }
+
+        WriteEncryptedChunks(_indexPath, merged);
+        if (ReadEncryptedChunks(_indexPath).Count == merged.Count)
+            File.Delete(_legacyPlaintextPath);
+        _loadedVersion = default;
+    }
+
+    private static List<StoredChunk> ReadEncryptedChunks(string path)
+    {
+        byte[] plaintext = Unprotect(File.ReadAllBytes(path));
+        return JsonSerializer.Deserialize<List<StoredChunk>>(plaintext) ?? [];
+    }
+
+    private static void WriteEncryptedChunks(string path, List<StoredChunk> chunks)
+    {
+        string tmp = $"{path}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
+        byte[] plaintext = JsonSerializer.SerializeToUtf8Bytes(chunks);
+        File.WriteAllBytes(tmp, Protect(plaintext));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    private static void ArchiveCorruptFile(string path)
+    {
+        if (!File.Exists(path)) return;
+        string dest = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        if (File.Exists(dest))
+            dest = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid().ToString("N")[..4]}";
+        File.Move(path, dest, overwrite: true);
+    }
+
+    private static byte[] Protect(byte[] data) => OperatingSystem.IsWindows()
+        ? ProtectedData.Protect(data, DpapiEntropy, DataProtectionScope.CurrentUser)
+        : throw new PlatformNotSupportedException("Fallback RAG index encryption needs Windows DPAPI.");
+
+    private static byte[] Unprotect(byte[] data) => OperatingSystem.IsWindows()
+        ? ProtectedData.Unprotect(data, DpapiEntropy, DataProtectionScope.CurrentUser)
+        : throw new PlatformNotSupportedException("Fallback RAG index encryption needs Windows DPAPI.");
 }

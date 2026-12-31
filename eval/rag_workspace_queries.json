@@ -1,0 +1,118 @@
+{
+  "dataset": "kairo_bilingual_workspace_rag_v1",
+  "description": "16 realistic bilingual EN/JA queries over 12 workspace files covering C# code, architecture docs, Japanese meeting notes, deployment runbook, API contract, and incident postmortems.",
+  "queries": [
+    {
+      "id": "q01_en_vram_code",
+      "lang": "en",
+      "category": "code_exact",
+      "query": "ERR_DML_OOM_4096 resident model VRAM credit calculation on 6 GB laptops",
+      "expected_sources": ["VramBudgetRouter.cs"]
+    },
+    {
+      "id": "q02_en_pipe_acl",
+      "lang": "en",
+      "category": "code_exact",
+      "query": "ERR_PIPE_ACL_DENIED named pipe current user SID PipeAccessRule",
+      "expected_sources": ["NamedPipeSecurity.cs"]
+    },
+    {
+      "id": "q03_en_three_tier_rag",
+      "lang": "en",
+      "category": "architecture",
+      "query": "How does Kairo three-tier vector store choose between epzero_c.dll, Python worker, and SIMD fallback?",
+      "expected_sources": ["architecture_overview.md"]
+    },
+    {
+      "id": "q04_en_api_timeout",
+      "lang": "en",
+      "category": "api_exact",
+      "query": "E_RAG_LOCK_TIMEOUT_504 x-kairo-trace-id streaming __token__ endpoint contract",
+      "expected_sources": ["api_contract_v4.yaml"]
+    },
+    {
+      "id": "q05_en_rollback_runbook",
+      "lang": "en",
+      "category": "runbook",
+      "query": "How do I sign manifest.sig with ECDSA P-256 and execute kairo rollback-manifest during canary rollout?",
+      "expected_sources": ["deployment_runbook.md"]
+    },
+    {
+      "id": "q06_en_wasapi_incident",
+      "lang": "en",
+      "category": "incident_exact",
+      "query": "INC-2026-0914 MEDIASUBTYPE_IEEE_FLOAT WAVE_FORMAT_EXTENSIBLE silent loopback fix",
+      "expected_sources": ["incident_2026_09_wasapi_clipping.md"]
+    },
+    {
+      "id": "q07_en_wal_incident",
+      "lang": "en",
+      "category": "incident_exact",
+      "query": "INC-2026-1022 CRC32C torn WAL tail truncation and c_docs.snap checkpointing",
+      "expected_sources": ["incident_2026_10_wal_recovery.md"]
+    },
+    {
+      "id": "q08_en_e5_quantization",
+      "lang": "en",
+      "category": "ml_guide",
+      "query": "What prefixes and pooling does multilingual_e5_small_uint8.onnx require and what is the anisotropy similarity floor?",
+      "expected_sources": ["onnx_quantization_guide.md"]
+    },
+    {
+      "id": "q09_ja_privacy_meeting",
+      "lang": "ja",
+      "category": "ja_meeting",
+      "query": "東京セキュリティ定例で決まったマイナンバー検証とrag_index_fallback.datのDPAPI暗号化マイグレーション方針は？",
+      "expected_sources": ["meeting_tokyo_2026_10_privacy.md"]
+    },
+    {
+      "id": "q10_ja_localization_meeting",
+      "lang": "ja",
+      "category": "ja_meeting",
+      "query": "/jpや/en翻訳コマンドのQwen3-4Bルーティングと全角数字・CJKトークン予算ContextBudgeterの対応内容",
+      "expected_sources": ["meeting_tokyo_2026_11_localization.md"]
+    },
+    {
+      "id": "q11_ja_to_en_wasapi",
+      "lang": "ja",
+      "category": "cross_lingual_ja_en",
+      "query": "Windows 11のWASAPIループバック録音が無音になった障害の根本原因と修正内容",
+      "expected_sources": ["incident_2026_09_wasapi_clipping.md"]
+    },
+    {
+      "id": "q12_ja_to_en_pipe",
+      "lang": "ja",
+      "category": "cross_lingual_ja_en",
+      "query": "名前付きパイプのアクセス制御ACLで別アカウントからの接続を拒否する仕組み",
+      "expected_sources": ["NamedPipeSecurity.cs"]
+    },
+    {
+      "id": "q13_ja_to_en_rollback",
+      "lang": "ja",
+      "category": "cross_lingual_ja_en",
+      "query": "モデルカタログmanifest.sigの署名検証と緊急ロールバック手順およびCanary段階展開",
+      "expected_sources": ["deployment_runbook.md"]
+    },
+    {
+      "id": "q14_en_to_ja_dpapi_meeting",
+      "lang": "en",
+      "category": "cross_lingual_en_ja",
+      "query": "Tokyo security meeting decision on DPAPI CurrentUser encryption for rag_index_fallback.dat and corrupt file archiving",
+      "expected_sources": ["meeting_tokyo_2026_10_privacy.md"]
+    },
+    {
+      "id": "q15_ja_appi_compliance",
+      "lang": "ja",
+      "category": "bilingual_compliance",
+      "query": "個人情報保護法APPI対応でクラウドAPIキーの扱いとkairo diagnose診断zipのプライバシー保護ルール",
+      "expected_sources": ["privacy_compliance_jp.md"]
+    },
+    {
+      "id": "q16_en_release_checklist",
+      "lang": "en",
+      "category": "release_ops",
+      "query": "Build-NativeEpzero.ps1 release checklist zero-warning build and dual-mode KAIRO_EPZERO_DLL verification",
+      "expected_sources": ["release_checklist_v4_2.md"]
+    }
+  ]
+}

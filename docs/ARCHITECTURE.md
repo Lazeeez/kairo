@@ -98,7 +98,7 @@ sequenceDiagram
 |---|---|---|
 | `Kairo.Core` | `net8.0` | Zero-Win32 portable contracts, `PrivacyGuard`, `HybridRouter`, `KairoPipeClient`, `TelemetryAndDiagnostics`. |
 | `Kairo.Platform` | `net8.0-windows10.0.19041.0` | Win32 foreground window/clipboard, DXGI GPU enumeration, `GetSystemPowerStatus`, `GlobalMemoryStatusEx`, `Windows.Media.Ocr`, screen region capture, WinMM 16 kHz microphone PCM + log-mel DSP, global hotkey & paste-back. |
-| `Kairo.Inference` | `net8.0-windows10.0.19041.0` | `ModelCatalog` (signature and SHA-256 check before every load, LRU session eviction), `OnnxHelperEngine`, `LocalSlmEngine` in `Phi3GenAiEngine.cs` (ONNX Runtime GenAI, DirectML + CPU fallback), `LocalRagEngine` + `EpzeroVectorStore`, `WhisperAsrEngine`, `CloudLlmClient`, `KairoPipeline`. |
+| `Kairo.Inference` | `net8.0-windows10.0.19041.0` | `ModelCatalog` (signature and SHA-256 check before every load, LRU session eviction), `OnnxHelperEngine`, `LocalSlmEngine` in `Phi3GenAiEngine.cs` (ONNX Runtime GenAI, DirectML + CPU fallback), `LocalRagEngine` (`NativeEpzeroVectorStore` via `epzero_c.dll`, `EpzeroVectorStore` stdio fallback, and DPAPI-encrypted `InMemorySimdVectorStore`), `WhisperAsrEngine`, `CloudLlmClient`, `KairoPipeline`. |
 | `Kairo.Daemon` | `net8.0-windows10.0.19041.0` | Named Pipe IPC server for the signed-in user, started by `Launch-Kairo.ps1` or a sign-in task, RAM pressure watchdog. |
 | `Kairo.App` | `net8.0-windows10.0.19041.0` | Raycast/Spotlight-style WPF floating bar, full-screen drag-to-snip overlay, system tray icon, InkCanvas drawer, collapsible Inspector. |
 | `Kairo.Cli` | `net8.0-windows10.0.19041.0` | Headless CLI (`probe`, `verify`, `ask`, `bench`, `diagnose`) for profiling and CI validation. |
@@ -117,9 +117,17 @@ sequenceDiagram
 
 ---
 
-## 5. Sharing the Document Index Between Processes
+## 5. Tiered Local RAG Storage & Sharing Between Processes
 
-The daemon answers questions while the app or CLI indexes files, so several processes use one Epzero store, which allows a single writer. The workers take turns:
+`LocalRagEngine` automatically selects the highest-performance local vector store available on the machine:
+
+1. **Tier 1 — Native In-Process C++20 (`NativeEpzeroVectorStore` via `epzero_c.dll`):** Loads Epzero's stable C ABI (`epzero_c.dll`) directly in-process via `NativeLibrary.TryLoad` (checking `KAIRO_EPZERO_DLL`, `AppContext.BaseDirectory\epzero_c.dll`, and the default library search path) with zero Python subprocess overhead. Persists dense HNSW vectors, Okapi BM25 text index, and JSON chunk metadata in `%LOCALAPPDATA%\Kairo\epzero_native_store` using Epzero's crash-safe CRC32C WAL and atomic snapshots, rebuilding source listings directly from `epzero_store_live_labels` + `epzero_store_get_metadata_json` on reopen. Use `scripts\Build-NativeEpzero.ps1` to compile `epzero_c.dll` from a sibling `Epzero` checkout into Kairo's output directories.
+2. **Tier 2 — Python Stdio Worker (`EpzeroVectorStore`):** Used automatically if `epzero_c.dll` is not present. Runs `python\epzero_worker.py` over zero-port stdin/stdout JSON-RPC backed by `%LOCALAPPDATA%\Kairo\epzero_store`.
+3. **Tier 3 — Built-in SIMD Fallback (`InMemorySimdVectorStore`):** Zero-dependency `Vector<float>` + keyword RRF fallback when neither native `epzero_c.dll` nor Python `epzero` is available. Persists chunks to `%LOCALAPPDATA%\Kairo\rag_index_fallback.dat` encrypted at rest with Windows DPAPI (`DataProtectionScope.CurrentUser`) under a cross-process `Mutex` with atomic `.tmp` replacement, automatically migrating legacy plaintext `rag_index_fallback.json` files on first open.
+
+### Sharing the Python Worker Index Between Processes
+
+When Tier 2 (`EpzeroVectorStore`) is active, the daemon answers questions while the app or CLI indexes files, so several processes share one Epzero store, which allows a single writer. The workers take turns:
 
 1. A worker opens the store under its exclusive lock and keeps it open.
 2. Another worker that needs it creates a request file and retries for up to 15 seconds.
