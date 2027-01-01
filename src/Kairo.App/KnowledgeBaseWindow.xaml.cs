@@ -25,7 +25,7 @@ public partial class KnowledgeBaseWindow : Window
         var h = _rag.GetStoreHealth();
         StoreHealthText.Text =
             $"{h.Backend} | v{h.Version} | SIMD: {h.SimdLevel.ToUpperInvariant()} | Durable WAL: {(h.IsDurable ? "Yes" : "No")} | " +
-            $"{h.SourceCount} source(s), {h.ChunkCount} chunks | Health: {h.Advice}";
+            $"{h.SourceCount} source(s), {h.ChunkCount} chunks | Storage: {h.StorageProtection} | Health: {h.Advice}";
 
         var folders = _rag.WatchedFolders;
         WatchedFoldersText.Text = folders.Count > 0
@@ -60,11 +60,8 @@ public partial class KnowledgeBaseWindow : Window
         if (dlg.ShowDialog() != true || dlg.FileNames.Length == 0) return;
 
         StoreHealthText.Text = $"Indexing {dlg.FileNames.Length} file(s) with Multilingual E5-Small -> Epzero...";
-        await RunStoreActionAsync(() =>
-        {
-            var (added, skipped, chunks, ms) = _rag.IngestPathsDetailed(dlg.FileNames);
-            return $"Indexed {added} file(s) ({skipped} unchanged skipped), {chunks} chunks in {ms:F1} ms.";
-        });
+        string[] files = dlg.FileNames;
+        await RunStoreActionAsync(() => DocumentImport.Run(this, _rag, files));
     }
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
@@ -73,11 +70,8 @@ public partial class KnowledgeBaseWindow : Window
         if (dlg.ShowDialog() != true || string.IsNullOrWhiteSpace(dlg.FolderName)) return;
 
         StoreHealthText.Text = $"Indexing & watching folder '{dlg.FolderName}'...";
-        await RunStoreActionAsync(() =>
-        {
-            var (added, skipped, chunks, ms) = _rag.IngestPathsDetailed([dlg.FolderName], maxFiles: 40);
-            return $"Folder indexed & watched: {added} new/updated file(s), {skipped} unchanged skipped, {chunks} chunks in {ms:F1} ms.";
-        });
+        string folder = dlg.FolderName;
+        await RunStoreActionAsync(() => DocumentImport.Run(this, _rag, [folder]));
     }
 
     private async void RemoveSource_Click(object sender, RoutedEventArgs e)

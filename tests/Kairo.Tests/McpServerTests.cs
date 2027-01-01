@@ -93,6 +93,19 @@ public class McpServerTests
             Assert.Equal(-32602, d.RootElement.GetProperty("error").GetProperty("code").GetInt32());
     }
 
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("1.25")]
+    [InlineData("\"40\"")]
+    public void IngestRejectsInvalidOffsets(string offset)
+    {
+        var response = CreateMockServer().HandleLine(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kairo_rag_ingest","arguments":{"path":"notes","offset":"""
+            + offset + "}}}");
+        using var doc = JsonDocument.Parse(response!);
+        Assert.Equal(-32602, doc.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+    }
+
     [Fact]
     public void InstallClientConfig_MergesSafelyWithoutOverwritingExistingServers()
     {

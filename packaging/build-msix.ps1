@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-    Publishes a self-contained Kairo x64 release bundle and prepares an MSIX staging folder
+    Publishes a framework-dependent Kairo x64 release bundle and prepares an MSIX staging folder
     ready for makeappx.exe & signtool.exe Authenticode signing.
 #>
 param(
     [string]$OutDir = (Join-Path $PSScriptRoot "..\publish\msix-staging"),
-    [string]$EpzeroDllPath = ""
+    [string]$EpzeroDllPath = "",
+    [switch]$AllowFallbackOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,8 +46,10 @@ if ($resolvedDll -and (Test-Path $resolvedDll)) {
         Copy-Item $resolvedDll -Destination (Join-Path $dest "epzero_c.dll") -Force
     }
     Write-Host "Bundled native epzero_c.dll into App, Daemon, and CLI staging folders."
-} else {
+} elseif ($AllowFallbackOnly) {
     Write-Warning "epzero_c.dll not found; packaged Kairo will fall back to Python worker / DPAPI SIMD store."
+} else {
+    throw "Missing epzero_c.dll. Pass -EpzeroDllPath (./scripts/Get-ReleaseEpzero.ps1) or explicitly choose -AllowFallbackOnly for local development."
 }
 Copy-Item (Join-Path $PSScriptRoot "Package.appxmanifest") -Destination (Join-Path $OutDir "AppxManifest.xml") -Force
 # Kairo looks for models\manifest.json next to, or above, its executable. The weights are not packaged.
@@ -93,5 +96,6 @@ foreach ($entry in $requiredAssets.GetEnumerator()) {
 
 Write-Host "MSIX staging ready at $OutDir"
 Write-Host "To seal & sign on a machine with Windows SDK:"
-Write-Host "  makeappx pack /d `"$OutDir`" /p Kairo_4.1.1.0_x64.msix"
-Write-Host "  signtool sign /fd SHA256 /f <cert.pfx> /p <pwd> Kairo_4.1.1.0_x64.msix"
+$version = ([xml](Get-Content (Join-Path $OutDir 'AppxManifest.xml') -Raw)).Package.Identity.Version
+Write-Host "  makeappx pack /d `"$OutDir`" /p Kairo_${version}_x64.msix"
+Write-Host "  signtool sign /fd SHA256 /f <cert.pfx> /p <pwd> Kairo_${version}_x64.msix"

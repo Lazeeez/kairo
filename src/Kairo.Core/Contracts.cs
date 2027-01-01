@@ -228,7 +228,8 @@ public sealed record VectorStoreHealth(
     bool IsDurable,
     int ChunkCount,
     int SourceCount,
-    string Advice);
+    string Advice,
+    string StorageProtection = "Unavailable");
 
 public sealed record DaemonStatus(
     string Version,

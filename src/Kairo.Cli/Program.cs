@@ -332,6 +332,26 @@ switch (cmd)
         return 0;
     }
 
+    case "rag-migrate":
+    {
+        if (args.Length != 2 || args[1] != "--allow-plaintext")
+        {
+            Console.Error.WriteLine("Close other Kairo clients. Use kairo rag-migrate --allow-plaintext to reindex original files into an unencrypted native library. The legacy library is retained.");
+            return 1;
+        }
+        try
+        {
+            using var pipeline = new KairoPipeline();
+            int count = pipeline.Rag.MigrateDocumentsToNative(KairoPaths.DataDirectory);
+            Console.WriteLine($"Verified {count} documents. Restart Kairo to use the native library.");
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+    }
     case "rag-health":
     {
         using var pipeline = new KairoPipeline();
@@ -343,14 +363,26 @@ switch (cmd)
 
     case "rag-ingest":
     {
-        if (args.Length < 2) { Console.Error.WriteLine("Usage: kairo rag-ingest <file_or_folder_path>"); return 1; }
+        if (args.Length < 2) { Console.Error.WriteLine("Usage: kairo rag-ingest [--offset N] <file_or_folder_path>"); return 1; }
         using var pipeline = new KairoPipeline();
         if (!pipeline.Rag.EmbedderAvailable)
         {
             Console.Error.WriteLine("Nothing was indexed: the embedding model (multilingual-e5-small-uint8) is not installed.");
             return 1;
         }
-        var (files, skipped, chunks, ms) = pipeline.Rag.IngestPathsDetailed(args.Skip(1));
+        int offset = 0;
+        var paths = args.Skip(1).ToArray();
+        if (paths[0] == "--offset")
+        {
+            if (paths.Length < 3 || !int.TryParse(paths[1], out offset) || offset < 0)
+            {
+                Console.Error.WriteLine("Usage: kairo rag-ingest [--offset N] <file_or_folder_path>");
+                return 1;
+            }
+            paths = paths.Skip(2).ToArray();
+        }
+        var (files, skipped, chunks, ms, next) = pipeline.Rag.IngestPage(paths, offset);
+        if (next.HasValue) Console.Error.WriteLine($"More files remain. Repeat rag-ingest with --offset {next} before the same paths.");
         Console.WriteLine($"[{pipeline.Rag.BackendName}] Indexed {files} file(s) ({skipped} unchanged skipped), {chunks} chunks in {ms:F1} ms (total={pipeline.Rag.IndexedChunkCount}).");
         return 0;
     }
@@ -421,8 +453,9 @@ switch (cmd)
               kairo bench [--out path.json] [--no-llm]
                                            Benchmark ONNX CPU FP32/INT8 vs DirectML GPU + Tri-SLM TTFT & tok/s
               kairo bench-kv               Measure DirectML vs CPU Continuous KV-Cache (RewindTo) multi-turn TTFT speedup
+              kairo rag-migrate            Show migration and storage requirements
               kairo rag-health             Inspect Epzero C++20 HNSW+BM25+WAL store health and indexed sources
-              kairo rag-ingest <path>      Incrementally index PDF/code/markdown files or folders into Epzero
+              kairo rag-ingest [--offset N] <path>  Index up to 40 files and report the next offset
               kairo rag-ask <question>     Hybrid HNSW+BM25 RAG search & grounded streaming answer
               kairo rag-remove <filename>  Remove a source document from the Epzero vector store
               kairo mcp [--install --target claude|cursor]

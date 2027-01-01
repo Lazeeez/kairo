@@ -60,6 +60,36 @@ Measured on 23 December 2026 on one laptop (Intel i5-13420H, RTX 4050 Laptop GPU
 - **The Fast model is poor at Japanese.** Kairo uses the Smart model for translations, and warns you when the Fast model
   has to answer instead.
 - **Tested on one laptop with an NVIDIA GPU.** Other DirectX 12 GPUs may work. NPUs are not supported.
+- **Upgrades keep existing libraries in place.** Kairo prefers a populated native store,
+  then an existing Python Epzero library, then the protected SIMD library. An upgrade
+  does not copy your indexed text out of DPAPI or merge multiple populated libraries.
+  Keep the Python worker and its dependencies installed for a Python-backed library.
+  If that runtime is unavailable, Kairo uses the protected fallback and reports
+  the missing worker in `kairo rag-health`. Check the source count after restoring it.
+- **Native document replacements survive process interruption.** Kairo writes a separate
+  set of chunks, flushes it, then renames a recovery marker. Reopening keeps the old
+  version before that rename and the new version afterward. One process can open a
+  native session at a time. Kairo opens a fresh session for each operation so the
+  app, daemon and CLI can take turns. A busy operation waits up to three seconds.
+  Keep any `kairo.replace.*` files with the library until recovery finishes.
+- **Optional migration.** Close other clients and run `kairo rag-migrate --allow-plaintext`
+  only if you want to reindex an existing library into an unencrypted native index.
+  This requires the original documents, a working legacy backend and the local
+  embedding model. Changed or missing originals and meeting transcripts stop the import.
+  Kairo checks each hash and chunk count, reopens the staged index, then publishes
+  it under `epzero_native_import`. A retry reuses verified documents. Keep the
+  legacy library for rollback. Interrupted imports can leave unencrypted data in
+  `epzero_native_import.staging`. Restart Kairo and check `kairo rag-health` afterward.
+- **Folder imports.** Each request examines up to 40 documents, including unchanged
+  files. The desktop app offers the next batch. Repeat `kairo rag-ingest --offset N <path>`
+  with the reported offset and the original paths. For MCP, pass the returned
+  `nextOffset` as `offset` to `kairo_rag_ingest` until it returns null. Restart from
+  zero if paths are added, removed or renamed while paging. Repeated imports skip
+  unchanged files. A page boundary counts examined files, including unreadable ones.
+- **Packaged MCP restart check.** With the local embedding model installed in the
+  extracted bundle, run `python packaging/test_mcp_restart.py <bundle>/cli/kairo.exe`
+  from this repository. The test uses a new temporary profile, ingests a synthetic
+  file, deletes that test file and checks the stored result in a second process.
 - **Local storage encryption applies per Windows account.** Chat history (`history.dat`) and the built-in SIMD fallback index
   (`rag_index_fallback.dat`) are encrypted with Windows DPAPI (`DataProtectionScope.CurrentUser`), while native/Python Epzero
   WAL snapshots live under `%LOCALAPPDATA%\Kairo` protected by user-profile NTFS ACLs. Any program running under your own

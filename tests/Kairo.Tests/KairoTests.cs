@@ -363,6 +363,24 @@ public sealed class PrivacyAndRoutingTests
 public sealed class OnnxInferenceIntegrationTests
 {
     [RequiresModelsFact("onnx/multilingual_e5_small_uint8.onnx", "onnx/me5_vocab.json")]
+    public void FolderPagesAdvanceAcrossUnchangedFiles()
+    {
+        using var catalog = new ModelCatalog(ModelCatalog.ResolveModelsRoot());
+        using var rag = new LocalRagEngine(new OnnxEmbeddingEngine(catalog), Temp.Dir(), preferEpzero: false);
+        var docs = Temp.Dir();
+        foreach (var name in new[] { "b.md", "a.md" })
+            File.WriteAllText(Path.Combine(docs, name), "Documentation of the current setup for " + name);
+        Assert.Equal(1, rag.IngestPage([docs], 0, 1).NextOffset);
+        Assert.Equal("a.md", Assert.Single(rag.ListSources()).SourceFile);
+        var retry = rag.IngestPage([docs], 0, 1);
+        Assert.Equal(1, retry.FilesSkippedUnchanged);
+        Assert.Equal(1, retry.NextOffset);
+        Assert.Null(rag.IngestPage([docs], 1, 1).NextOffset);
+        Assert.Equal(2, rag.ListSources().Count);
+        Assert.Throws<ArgumentOutOfRangeException>(() => rag.IngestPage([docs], -1));
+    }
+
+    [RequiresModelsFact("onnx/multilingual_e5_small_uint8.onnx", "onnx/me5_vocab.json")]
     public async Task FolderWatchIndexesAtomicSavesAndSkipsDependencies()
     {
         using var catalog = new ModelCatalog(ModelCatalog.ResolveModelsRoot());

@@ -20,11 +20,18 @@ jobs:
       - name: Install Epzero for the knowledge base tests
         run: python -m pip install epzero numpy
 
+      - name: Require pinned native Epzero in Windows tests
+        run: ./scripts/Get-ReleaseEpzero.ps1
+
       - name: Restore & Build Kairo Solution
         run: dotnet build Kairo.sln -c Release
 
       - name: Run xUnit Unit & Routing/Privacy Tests
         run: dotnet test tests/Kairo.Tests/Kairo.Tests.csproj -c Release --no-build --verbosity normal
+
+      - name: Interrupt native document replacements and verify restart
+        shell: pwsh
+        run: ./scripts/Test-NativeRecovery.ps1
 
   python-model-and-regression-gates:
     runs-on: windows-latest

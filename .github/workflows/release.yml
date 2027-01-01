@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - name: Require pinned native Epzero in tests and packaging
+        run: ./scripts/Get-ReleaseEpzero.ps1
       - name: Restore and build Kairo.sln (Release)
         run: dotnet build Kairo.sln -c Release -m:1 /nodeReuse:false
       - name: Run xUnit test suite
@@ -26,6 +28,8 @@ jobs:
       - name: Archive release bundle
         shell: pwsh
         run: Compress-Archive -Path publish/msix-staging/* -DestinationPath Kairo-win-x64.zip -Force
+      - name: Check all native copies and run the unpacked CLI
+        run: ./packaging/test-bundle.ps1 -Archive Kairo-win-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: kairo-win-x64

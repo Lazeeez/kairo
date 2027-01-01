@@ -6,14 +6,14 @@ namespace Kairo.Inference;
 
 /// <summary>
 /// Offline local-first Model Context Protocol (MCP 2024-11-05) stdio JSON-RPC 2.0 server
-/// exposing Kairo's local DPAPI-protected Epzero RAG index to local coding agents
+/// exposing Kairo's local RAG index to local coding agents
 /// (Claude Code, Cursor, VS Code) without sending any data off-device.
 /// </summary>
 public sealed class KairoMcpServer
 {
     public const string ProtocolVersion = "2024-11-05";
     public const string ServerName = "kairo-local-rag";
-    public const string ServerVersion = "4.1.1";
+    public static readonly string ServerVersion = typeof(KairoMcpServer).Assembly.GetName().Version!.ToString(3);
 
     private static readonly JsonSerializerOptions CompactJson = new()
     {
@@ -25,14 +25,29 @@ public sealed class KairoMcpServer
     private readonly Func<string, int, string, (IReadOnlyList<RagSearchHit> Hits, double SearchMs)> _search;
     private readonly Func<IReadOnlyList<RagSourceInfo>> _listSources;
     private readonly Func<VectorStoreHealth> _getHealth;
-    private readonly Func<string, (int FilesAdded, int FilesSkipped, int ChunksAdded, double ElapsedMs)> _ingest;
+    private readonly Func<string, int, (int FilesAdded, int FilesSkipped, int ChunksAdded, double ElapsedMs, int? NextOffset)> _ingest;
+
+    public KairoMcpServer(
+        Func<string, int, string, (IReadOnlyList<RagSearchHit> Hits, double SearchMs)> search,
+        Func<IReadOnlyList<RagSourceInfo>> listSources,
+        Func<VectorStoreHealth> getHealth,
+        Func<string, (int FilesAdded, int FilesSkipped, int ChunksAdded, double ElapsedMs)> ingest)
+        : this(search, listSources, getHealth, (path, offset) =>
+        {
+            if (offset != 0) throw new ArgumentException("This ingest provider does not support paging.");
+            var (added, skipped, chunks, ms) = ingest(path);
+            return (added, skipped, chunks, ms, null);
+        })
+    {
+        ArgumentNullException.ThrowIfNull(ingest);
+    }
 
     public KairoMcpServer(LocalRagEngine rag)
         : this(
             (query, topK, mode) => rag.Query(query, topK: topK, mode: mode),
             () => rag.ListSources(),
             () => rag.GetStoreHealth(),
-            path => rag.IngestPathsDetailed([path]))
+            (path, offset) => rag.IngestPage([path], offset))
     {
     }
 
@@ -40,7 +55,7 @@ public sealed class KairoMcpServer
         Func<string, int, string, (IReadOnlyList<RagSearchHit> Hits, double SearchMs)> search,
         Func<IReadOnlyList<RagSourceInfo>> listSources,
         Func<VectorStoreHealth> getHealth,
-        Func<string, (int FilesAdded, int FilesSkipped, int ChunksAdded, double ElapsedMs)> ingest)
+        Func<string, int, (int FilesAdded, int FilesSkipped, int ChunksAdded, double ElapsedMs, int? NextOffset)> ingest)
     {
         _search = search ?? throw new ArgumentNullException(nameof(search));
         _listSources = listSources ?? throw new ArgumentNullException(nameof(listSources));
@@ -166,13 +181,14 @@ public sealed class KairoMcpServer
             new
             {
                 name = "kairo_rag_ingest",
-                description = "Incrementally index a local file or folder into Kairo's offline Epzero store (unchanged files are skipped via SHA-256).",
+                description = "Index up to 40 local files. Repeat with offset set to nextOffset until null. Restart at zero if the folder changes.",
                 inputSchema = new
                 {
                     type = "object",
                     properties = new
                     {
                         path = new { type = "string", description = "Local file or directory path to ingest." },
+                        offset = new { type = "integer", minimum = 0, description = "Use nextOffset from the previous page." },
                     },
                     required = new[] { "path" },
                 },
@@ -240,12 +256,17 @@ public sealed class KairoMcpServer
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("kairo_rag_ingest requires a non-empty 'path' string.");
 
-        var (filesAdded, filesSkipped, chunksAdded, elapsedMs) = _ingest(path);
+        int offset = 0;
+        if (args?["offset"] is JsonNode node &&
+            (node is not JsonValue value || !value.TryGetValue<int>(out offset) || offset < 0))
+            throw new ArgumentException("offset must be a non-negative integer.");
+        var (filesAdded, filesSkipped, chunksAdded, elapsedMs, nextOffset) = _ingest(path, offset);
         return new
         {
             path,
             filesAdded,
             filesSkippedUnchanged = filesSkipped,
+            nextOffset,
             chunksAdded,
             elapsedMs = Math.Round(elapsedMs, 2),
         };

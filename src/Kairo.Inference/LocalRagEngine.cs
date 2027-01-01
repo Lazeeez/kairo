@@ -165,35 +165,116 @@ public sealed class LocalRagEngine : IDisposable
         string dir = storageDir ?? KairoPaths.DataDirectory;
         Directory.CreateDirectory(dir);
 
+        _store = preferEpzero ? OpenPreferredStore(dir) : new InMemorySimdVectorStore(dir);
+    }
+
+    // Keep populated libraries on their original backend. Installing a DLL must
+    // neither hide existing sources nor export DPAPI-protected chunks to plaintext.
+    private static IVectorStore OpenPreferredStore(string dir)
+    {
+        string workerDir = Path.Combine(dir, "epzero_store");
+        bool hadWorker = File.Exists(Path.Combine(workerDir, "_kairo_sources.json")) ||
+                         Directory.Exists(Path.Combine(workerDir, "collection"));
+        bool hadFallback = File.Exists(Path.Combine(dir, "rag_index_fallback.dat")) ||
+                           File.Exists(Path.Combine(dir, "rag_index_fallback.json"));
+        string imported = Path.Combine(dir, "epzero_native_import");
+        bool migrated = Directory.Exists(imported);
+        string nativeDir = migrated ? imported : Path.Combine(dir, "epzero_native_store");
+        var native = NativeLibrarySessions.Open(nativeDir);
+        EpzeroVectorStore? worker = null;
+        InMemorySimdVectorStore? fallback = null;
         IVectorStore? selected = null;
-        string? fallbackReason = null;
-        if (preferEpzero)
+        try
         {
-            string nativeDir = Path.Combine(dir, "epzero_native_store");
-            var native = new NativeEpzeroVectorStore(nativeDir);
-            if (native.IsAvailable)
+            if (native.IsBusy || native.RequiresRecovery || (migrated && !native.IsAvailable))
+                throw new VectorStoreException(native.StartError ?? "The native library requires recovery.");
+            if (native.IsAvailable && (migrated || native.ChunkCount > 0 || (!hadWorker && !hadFallback)))
+                return selected = new NativeLibrarySessions(nativeDir);
+
+            if (hadWorker || !native.IsAvailable)
             {
-                selected = native;
+                worker = new EpzeroVectorStore(workerDir);
+                if (worker.IsEpzeroActive && worker.ListSources().Count > 0)
+                    return selected = worker;
             }
-            else
+            string reason = hadWorker && worker?.IsEpzeroActive == false
+                ? $"The existing Epzero library is unavailable ({worker.StartError}). Restore the Python worker to search those documents."
+                : hadFallback ? "Using the existing DPAPI-protected library."
+                : $"Epzero could not start ({worker?.StartError}). Using the built-in store.";
+            if (hadFallback)
             {
-                native.Dispose();
-                string epzeroDir = Path.Combine(dir, "epzero_store");
-                var epz = new EpzeroVectorStore(epzeroDir);
-                if (epz.IsEpzeroActive)
-                {
-                    selected = epz;
-                }
-                else
-                {
-                    fallbackReason = $"Epzero could not start ({epz.StartError}); using the built-in store.";
-                    if (File.Exists(Path.Combine(epzeroDir, "_kairo_sources.json")))
-                        fallbackReason += " Documents indexed with Epzero are intact but not searchable until it starts.";
-                    epz.Dispose();
-                }
+                fallback = new InMemorySimdVectorStore(dir, reason);
+                if (fallback.ChunkCount > 0) return selected = fallback;
             }
+            // An absent Python runtime must not stop the whole application. Keep
+            // temporary writes in the protected fallback so the worker library
+            // remains preferred when its dependencies are restored.
+            if (hadWorker && worker?.IsEpzeroActive == false)
+                return selected = fallback ?? new InMemorySimdVectorStore(dir, reason);
+            if (native.IsAvailable) return selected = new NativeLibrarySessions(nativeDir);
+            if (worker?.IsEpzeroActive == true) return selected = worker;
+            return selected = fallback ?? new InMemorySimdVectorStore(dir, reason);
         }
-        _store = selected ?? new InMemorySimdVectorStore(dir, fallbackReason);
+        finally
+        {
+            native.Dispose();
+            if (selected != worker) worker?.Dispose();
+            if (selected != fallback) fallback?.Dispose();
+        }
+    }
+
+    public int MigrateDocumentsToNative(string directory)
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_store is NativeLibrarySessions or NativeEpzeroVectorStore || !_embedder.IsAvailable)
+                throw new VectorStoreException("Select a legacy library with the local embedding model installed.");
+            return ReindexDocuments(_store, directory, text => BuildChunkPayloads(SplitIntoChunks(text, 650, 100)));
+        }
+    }
+
+    internal static int ReindexDocuments(IVectorStore legacy, string directory,
+        Func<string, List<RagChunkPayload>> embed, int dimension = 384)
+    {
+        string published = Path.Combine(directory, "epzero_native_import");
+        string staging = published + ".staging";
+        var sources = legacy.ListSources().OrderBy(s => s.SourceFile, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (sources.Length == 0 || Directory.Exists(published))
+            throw new VectorStoreException("Migration needs a populated legacy library and no previous import.");
+        if (sources.Any(s => s.SourceType != "doc" || !Path.IsPathFullyQualified(s.SourcePath)))
+            throw new VectorStoreException("Only documents with original absolute paths can be migrated. The legacy library is unchanged.");
+        using (var target = NativeLibrarySessions.Open(staging, dimension))
+        {
+            if (!target.IsAvailable) throw new VectorStoreException(target.StartError ?? "Cannot stage migration.");
+            var prior = target.ListSources().ToDictionary(s => s.SourceFile, StringComparer.OrdinalIgnoreCase);
+            foreach (var src in sources)
+            {
+                string? text = ExtractFileText(src.SourcePath);
+                if (string.IsNullOrWhiteSpace(text) || !ComputeSha256(text).Equals(src.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new VectorStoreException($"Missing or changed original file for {src.SourceFile}. Migration stopped.");
+                if (prior.TryGetValue(src.SourceFile, out var saved) && saved.Sha256 == src.Sha256 &&
+                    saved.SourcePath == src.SourcePath && saved.ChunkCount == src.ChunkCount) continue;
+                var chunks = embed(text);
+                if (chunks.Count == 0 || chunks.Count != src.ChunkCount)
+                    throw new VectorStoreException($"Chunk count mismatch for {src.SourceFile}.");
+                target.UpsertSource(src.SourceFile, src.SourcePath, src.SourceType, src.Sha256, chunks);
+            }
+            foreach (var stale in prior.Keys.Except(sources.Select(s => s.SourceFile), StringComparer.OrdinalIgnoreCase))
+                target.RemoveSource(stale);
+            target.MaintainAndCheckpoint();
+        }
+        using (var verify = NativeLibrarySessions.Open(staging, dimension))
+        {
+            var actual = verify.ListSources();
+            if (actual.Count != sources.Length || verify.ChunkCount != sources.Sum(s => s.ChunkCount) ||
+                !sources.SequenceEqual(legacy.ListSources().OrderBy(s => s.SourceFile, StringComparer.OrdinalIgnoreCase)) ||
+                !sources.All(src => actual.Any(a => a.SourceFile == src.SourceFile && a.Sha256 == src.Sha256 &&
+                    a.ChunkCount == src.ChunkCount && a.SourcePath == src.SourcePath)))
+                throw new VectorStoreException("Migration verification failed. The legacy library remains active.");
+        }
+        Directory.Move(staging, published);
+        return sources.Length;
     }
 
     public VectorStoreHealth GetStoreHealth()
@@ -229,27 +310,40 @@ public sealed class LocalRagEngine : IDisposable
     public (int FilesAdded, int FilesSkippedUnchanged, int ChunksAdded, double ElapsedMs) IngestPathsDetailed(
         IEnumerable<string> paths, int maxFiles = 40)
     {
+        var (added, skipped, chunks, ms, _) = IngestPage(paths, 0, maxFiles);
+        return (added, skipped, chunks, ms);
+    }
+
+    public (int FilesAdded, int FilesSkippedUnchanged, int ChunksAdded, double ElapsedMs, int? NextOffset)
+        IngestPage(IEnumerable<string> paths, int offset, int maxFiles = 40)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxFiles);
         lock (_sync)
         {
-            if (_disposed) return (0, 0, 0, 0);
+            if (_disposed) return (0, 0, 0, 0, null);
             var sw = Stopwatch.StartNew();
-            var files = new List<string>();
-            foreach (string p in paths)
+            IEnumerable<string> Candidates()
             {
-                if (File.Exists(p)) files.Add(p);
-                else if (Directory.Exists(p))
+                foreach (string p in paths)
                 {
-                    WatchFolder(p);
-                    foreach (string f in EnumerateDocuments(p))
+                    if (File.Exists(p)) yield return p;
+                    else if (Directory.Exists(p))
                     {
-                        files.Add(f);
-                        if (files.Count >= maxFiles) break;
+                        WatchFolder(p);
+                        foreach (string file in EnumerateDocuments(p)) yield return file;
                     }
                 }
             }
 
+            // Advance by candidates examined, including unchanged or unreadable files.
+            using var candidates = Candidates().Skip(offset).GetEnumerator();
+            var files = new List<string>();
+            while (files.Count < maxFiles && candidates.MoveNext()) files.Add(candidates.Current);
+            int? nextOffset = candidates.MoveNext() ? checked(offset + files.Count) : null;
+
             int filesAdded = 0, filesSkipped = 0, chunksAdded = 0;
-            foreach (string file in files.Take(maxFiles))
+            foreach (string file in files)
             {
                 string? content = ExtractFileText(file);
                 if (string.IsNullOrWhiteSpace(content)) continue;
@@ -281,7 +375,7 @@ public sealed class LocalRagEngine : IDisposable
             }
 
             sw.Stop();
-            return (filesAdded, filesSkipped, chunksAdded, Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            return (filesAdded, filesSkipped, chunksAdded, Math.Round(sw.Elapsed.TotalMilliseconds, 1), nextOffset);
         }
     }
 
@@ -361,9 +455,9 @@ public sealed class LocalRagEngine : IDisposable
     private static IEnumerable<string> EnumerateDocuments(string folder)
     {
         var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
-        foreach (var file in Directory.EnumerateFiles(folder, "*", options))
+        foreach (var file in Directory.EnumerateFiles(folder, "*", options).Order(StringComparer.Ordinal))
             if (IsDocument(file)) yield return file;
-        foreach (var subdir in Directory.EnumerateDirectories(folder, "*", options))
+        foreach (var subdir in Directory.EnumerateDirectories(folder, "*", options).Order(StringComparer.Ordinal))
             if (!ExcludedFolders.Contains(Path.GetFileName(subdir)))
                 foreach (var file in EnumerateDocuments(subdir)) yield return file;
     }
@@ -457,7 +551,8 @@ public sealed class LocalRagEngine : IDisposable
 
         lock (_sync)
         {
-            if (_disposed || _store.ChunkCount == 0)
+            // A native search already checks its live count under the session lease.
+            if (_disposed || (_store is not NativeLibrarySessions && _store.ChunkCount == 0))
                 return ([], 0);
 
             var sw = Stopwatch.StartNew();

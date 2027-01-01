@@ -387,6 +387,7 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
     private readonly object _lock = new();
     private readonly Dictionary<string, SourceRecord> _sources = new(StringComparer.OrdinalIgnoreCase);
 
+    private FileStream? _lease;
     private NativeEpzeroApi? _api;
     private EpzeroStoreSafeHandle? _handle;
     private bool _available;
@@ -436,6 +437,7 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
             return;
         }
 
+        RequiresRecovery = File.Exists(PendingPath) || File.Exists(CommittedPath);
         if (!NativeEpzeroApi.TryLoad(dllPath, out var api, out var loadErr) || api == null)
         {
             StartError = loadErr ?? "Could not load epzero_c.dll.";
@@ -445,6 +447,19 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
         try
         {
             Directory.CreateDirectory(_storeDir);
+            // A second process must never recover an in-flight replacement.
+            try
+            {
+                _lease = new FileStream(Path.Combine(_storeDir, "kairo.writer.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
+            {
+                IsBusy = true;
+                StartError = "This native library is open in another Kairo process. Close it before reopening.";
+                return;
+            }
+            RequiresRecovery = File.Exists(PendingPath) || File.Exists(CommittedPath);
             IntPtr raw = api.StoreOpen(
                 _storeDir,
                 (uint)_dim,
@@ -458,6 +473,8 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
             if (raw == IntPtr.Zero)
             {
                 string nativeErr = api.GetLastErrorMessage();
+                _lease.Dispose();
+                _lease = null;
                 StartError = string.IsNullOrWhiteSpace(nativeErr)
                     ? $"epzero_store_open failed for '{_storeDir}'."
                     : nativeErr;
@@ -471,12 +488,16 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
             _available = true;
             StartError = null;
 
+            RecoverReplacementLocked();
             RebuildSourceIndexLocked();
+            RequiresRecovery = false;
         }
         catch (Exception ex)
         {
             _handle?.Dispose();
             _handle = null;
+            _lease?.Dispose();
+            _lease = null;
             _api = null;
             _available = false;
             StartError = ex.Message;
@@ -534,7 +555,7 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
                 IsDurable: true,
                 liveCount,
                 _sources.Count,
-                advice);
+                advice, "Windows profile permissions, unencrypted index");
         }
     }
 
@@ -601,37 +622,38 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
                 IndexedUtc = indexedUtc
             };
 
-            foreach (var chunk in chunks)
+            string generation = Guid.NewGuid().ToString("N");
+            var labels = new ulong[chunks.Count];
+            for (int i = 0; i < chunks.Count; i++)
             {
-                string docId = $"{sourceFile}#{chunk.ChunkIndex}";
-                ulong label = ComputeLabel(sourceFile, chunk.ChunkIndex);
-                string metaJson = JsonSerializer.Serialize(new
-                {
-                    doc_id = docId,
-                    source_file = sourceFile,
-                    source_path = newRecord.SourcePath,
-                    source_type = newRecord.SourceType,
-                    chunk_index = chunk.ChunkIndex,
-                    text = chunk.Text,
-                    sha256 = newRecord.Sha256,
-                    indexed_utc = indexedUtc
-                });
-
-                int rc = _api!.StoreUpsert(ptr, label, chunk.Embedding, (uint)_dim, chunk.Text, metaJson);
-                ThrowIfNativeError(rc, "epzero_store_upsert");
-                newRecord.Labels.Add(label);
+                ulong label = ComputeLabel(generation, chunks[i].ChunkIndex);
+                if (!newRecord.Labels.Add(label) || oldLabels.Contains(label))
+                    throw new VectorStoreException("Duplicate chunk index or conflicting label.");
+                labels[i] = label;
             }
 
-            foreach (ulong stale in oldLabels)
+            ReplaceLocked(new Replacement(1, sourceFile, [.. oldLabels], labels), () =>
             {
-                if (!newRecord.Labels.Contains(stale))
+                for (int i = 0; i < chunks.Count; i++)
                 {
-                    int rc = _api!.StoreRemove(ptr, stale);
-                    ThrowIfNativeError(rc, "epzero_store_remove");
+                    var chunk = chunks[i];
+                    string metaJson = JsonSerializer.Serialize(new
+                    {
+                        doc_id = $"{sourceFile}#{chunk.ChunkIndex}",
+                        generation,
+                        source_file = sourceFile,
+                        source_path = newRecord.SourcePath,
+                        source_type = newRecord.SourceType,
+                        chunk_index = chunk.ChunkIndex,
+                        text = chunk.Text,
+                        sha256 = newRecord.Sha256,
+                        indexed_utc = indexedUtc
+                    });
+                    int rc = _api!.StoreUpsert(ptr, labels[i], chunk.Embedding, (uint)_dim, chunk.Text, metaJson);
+                    ThrowIfNativeError(rc, "epzero_store_upsert");
+                    ReplacementObserver?.Invoke("written");
                 }
-            }
-
-            ThrowIfNativeError(_api!.StoreFlush(ptr), "epzero_store_flush");
+            });
 
             // Replace case-insensitively while preserving the newly supplied casing for SourceFile.
             _sources.Remove(sourceFile);
@@ -683,14 +705,16 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
                 return ([], 0, effectiveMode);
             }
 
-            int fetchK = string.IsNullOrWhiteSpace(sourceTypeFilter)
-                ? Math.Min(topK, live)
-                : Math.Min(live, Math.Max(topK * 16, 128));
+            if (!string.IsNullOrWhiteSpace(sourceTypeFilter))
+            {
+                var selected = SearchFilteredLocked(ptr, queryEmbedding, queryText, effectiveMode, sourceTypeFilter, topK, live);
+                return (selected, Math.Round(sw.Elapsed.TotalMilliseconds, 2), effectiveMode);
+            }
 
+            int fetchK = Math.Min(topK, live);
             var outLabels = new ulong[fetchK];
             var outScores = new float[fetchK];
             nuint outCount;
-
             if (effectiveMode == "dense")
             {
                 int rc = _api.StoreSearchDense(
@@ -738,23 +762,14 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
                     outCount: out outCount);
                 ThrowIfNativeError(rc, "epzero_store_search_hybrid");
             }
-
             double[]? normalizedQuery = hasVec ? NormalizeToFloat64(queryEmbedding!) : null;
             float[]? vecScratch = normalizedQuery != null ? new float[_dim] : null;
             var hits = new List<RagSearchHit>(Math.Min(topK, (int)outCount));
-
             for (int i = 0; i < (int)outCount && hits.Count < topK; i++)
             {
                 ulong label = outLabels[i];
                 var meta = ReadMetadataLocked(ptr, label);
                 if (meta == null) continue;
-
-                if (!string.IsNullOrWhiteSpace(sourceTypeFilter) &&
-                    !meta.SourceType.Equals(sourceTypeFilter, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
                 double denseSim = outScores[i];
                 if (normalizedQuery != null && vecScratch != null)
                 {
@@ -763,7 +778,6 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
                     if (vrc == EpzeroOk)
                         denseSim = CosineAgainstUnitFloat64(normalizedQuery, vecScratch);
                 }
-
                 double rrfScore = effectiveMode == "dense" ? denseSim : outScores[i];
                 hits.Add(new RagSearchHit(
                     meta.SourceFile,
@@ -773,10 +787,56 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
                     Math.Round(rrfScore, 5),
                     meta.SourceType));
             }
-
-            sw.Stop();
             return (hits, Math.Round(sw.Elapsed.TotalMilliseconds, 2), effectiveMode);
         }
+    }
+
+    // Widening ANN alone can still miss a disconnected minority source.
+    // Score exactly within the filter, then fuse only eligible keyword ranks.
+    private List<RagSearchHit> SearchFilteredLocked(IntPtr ptr, float[]? query, string text, string mode,
+        string filter, int topK, int live)
+    {
+        var allowed = _sources.Values.Where(s => s.SourceType.Equals(filter, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(s => s.Labels).ToHashSet();
+        if (allowed.Count == 0) return [];
+        var similarities = new Dictionary<ulong, double>();
+        var scores = new Dictionary<ulong, double>();
+        if (mode != "keyword" && query != null)
+        {
+            var unit = NormalizeToFloat64(query);
+            var vector = new float[_dim];
+            foreach (ulong label in allowed)
+            {
+                ThrowIfNativeError(_api!.StoreGetVector(ptr, label, vector, (uint)_dim), "epzero_store_get_vector");
+                similarities[label] = unit == null ? 0 : CosineAgainstUnitFloat64(unit, vector);
+            }
+            int rank = 0;
+            foreach (var pair in similarities.OrderByDescending(p => p.Value).ThenBy(p => p.Key))
+                scores[pair.Key] = mode == "dense" ? pair.Value : 1.0 / (60 + ++rank);
+        }
+        if (mode != "dense")
+        {
+            var labels = new ulong[live];
+            var values = new float[live];
+            ThrowIfNativeError(_api!.StoreSearchHybrid(ptr, null, 0, text, (nuint)live, SearchEf, 0, 1, 60,
+                labels, values, out var count), "epzero_store_search_hybrid");
+            int rank = 0;
+            for (int i = 0; i < (int)count; ++i)
+            {
+                ulong label = labels[i];
+                if (allowed.Contains(label))
+                    scores[label] = scores.GetValueOrDefault(label) + 1.0 / (60 + ++rank);
+            }
+        }
+        var hits = new List<RagSearchHit>();
+        foreach (var (label, score) in scores.OrderByDescending(p => p.Value).ThenBy(p => p.Key).Take(topK))
+        {
+            var meta = ReadMetadataLocked(ptr, label);
+            if (meta == null) continue;
+            hits.Add(new RagSearchHit(meta.SourceFile, meta.ChunkIndex, meta.Text,
+                Math.Round(similarities.GetValueOrDefault(label, score), 4), Math.Round(score, 5), meta.SourceType));
+        }
+        return hits;
     }
 
     public int RemoveSource(string sourceFile)
@@ -830,25 +890,102 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
             _sources.Clear();
             _handle?.Dispose();
             _handle = null;
+            _lease?.Dispose();
+            _lease = null;
         }
+    }
+
+    private sealed record Replacement(int Version, string Source, ulong[] Previous, ulong[] Next);
+    private string PendingPath => Path.Combine(_storeDir, "kairo.replace.pending");
+    private string CommittedPath => Path.Combine(_storeDir, "kairo.replace.committed");
+    internal Action<string>? ReplacementObserver { get; set; }
+    internal bool RequiresRecovery { get; private set; }
+    internal bool IsBusy { get; }
+
+    // Both generations are disjoint. The marker rename selects the survivor.
+    // The marker stores source identity and labels, never chunk text or embeddings.
+    private void ReplaceLocked(Replacement change, Action writeNext)
+    {
+        string temp = PendingPath + ".tmp";
+        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(change);
+        using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            output.Write(SHA256.HashData(payload));
+            output.Write(payload);
+            output.Flush(flushToDisk: true);
+        }
+
+        File.Move(temp, PendingPath);
+        try
+        {
+            ReplacementObserver?.Invoke("prepared");
+            writeNext();
+            IntPtr ptr = _handle!.DangerousGetHandle();
+            ThrowIfNativeError(_api!.StoreFlush(ptr), "epzero_store_flush");
+            ReplacementObserver?.Invoke("flushed");
+            File.Move(PendingPath, CommittedPath);
+            ReplacementObserver?.Invoke("committed");
+            RetireLocked(change.Previous, CommittedPath);
+        }
+        catch (Exception ex)
+        {
+            RequiresRecovery = true;
+            _available = false;
+            StartError = $"Document replacement interrupted. Reopen the library to recover. {ex.Message}";
+            throw;
+        }
+    }
+
+    private void RetireLocked(ulong[] obsolete, string marker)
+    {
+        IntPtr ptr = _handle!.DangerousGetHandle();
+        foreach (ulong label in obsolete)
+        {
+            ThrowIfNativeError(_api!.StoreRemove(ptr, label), "epzero_store_remove");
+            ReplacementObserver?.Invoke("removed");
+        }
+        ThrowIfNativeError(_api!.StoreFlush(ptr), "epzero_store_flush");
+        ReplacementObserver?.Invoke("retired");
+        File.Delete(marker);
+    }
+
+    private void RecoverReplacementLocked()
+    {
+        bool committed = File.Exists(CommittedPath);
+        if (!committed && !File.Exists(PendingPath)) return;
+        if (committed && File.Exists(PendingPath))
+            throw new InvalidDataException("Conflicting document replacement markers.");
+
+        string marker = committed ? CommittedPath : PendingPath;
+        byte[] bytes = File.ReadAllBytes(marker);
+        if (bytes.Length <= 32 || !SHA256.HashData(bytes.AsSpan(32)).AsSpan().SequenceEqual(bytes.AsSpan(0, 32)))
+            throw new InvalidDataException("Damaged document replacement marker.");
+        var change = JsonSerializer.Deserialize<Replacement>(bytes.AsSpan(32));
+        if (change is not { Version: 1, Source: not null, Previous: not null, Next: not null } ||
+            change.Previous.Intersect(change.Next).Any())
+            throw new InvalidDataException("Invalid document replacement marker.");
+
+        IntPtr ptr = _handle!.DangerousGetHandle();
+        var live = GetLiveLabelsLocked(ptr).ToHashSet();
+        var keep = committed ? change.Next : change.Previous;
+        var discard = committed ? change.Previous : change.Next;
+        // Validate the complete surviving version before deleting anything.
+        foreach (ulong label in keep)
+        {
+            if (!live.Contains(label) || !StringComparer.OrdinalIgnoreCase.Equals(
+                    ReadMetadataLocked(ptr, label)?.SourceFile, change.Source))
+                throw new InvalidDataException("Document replacement is missing a required chunk.");
+        }
+        // Native removal is idempotent even after a crash partway through cleanup.
+        RetireLocked(discard, marker);
     }
 
     private int RemoveSourceLocked(string sourceFile)
     {
-        if (!_sources.TryGetValue(sourceFile, out var entry))
-            return 0;
-
-        IntPtr ptr = _handle!.DangerousGetHandle();
-        int removed = 0;
-        foreach (ulong label in entry.Labels)
-        {
-            int rc = _api!.StoreRemove(ptr, label);
-            ThrowIfNativeError(rc, "epzero_store_remove");
-            removed++;
-        }
-        ThrowIfNativeError(_api!.StoreFlush(ptr), "epzero_store_flush");
+        if (!_sources.TryGetValue(sourceFile, out var entry)) return 0;
+        ReplaceLocked(new Replacement(1, sourceFile, [.. entry.Labels], []), () => { });
         _sources.Remove(sourceFile);
-        return removed;
+        return entry.Labels.Count;
     }
 
     private void RebuildSourceIndexLocked()
@@ -940,11 +1077,11 @@ public sealed class NativeEpzeroVectorStore : IVectorStore
     }
 
     /// <summary>
-    /// Deterministic 64-bit label derived from case-insensitive <c>source_file</c> and chunk index.
+    /// A generation and chunk index uniquely identify a physical vector across replacements.
     /// </summary>
-    internal static ulong ComputeLabel(string sourceFile, int chunkIndex)
+    internal static ulong ComputeLabel(string generation, int chunkIndex)
     {
-        string normalizedDocId = $"{sourceFile.ToLowerInvariant()}#{chunkIndex}";
+        string normalizedDocId = $"{generation}#{chunkIndex}";
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalizedDocId));
         return BinaryPrimitives.ReadUInt64LittleEndian(hash);
     }

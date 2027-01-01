@@ -150,6 +150,12 @@ public sealed class SourceKeyTests
     }
 }
 
+// Avoid starting Python workers in other collections while native Windows
+// file handles are open. An inherited WAL handle can outlive the fixture.
+[CollectionDefinition("Vector stores", DisableParallelization = true)]
+public sealed class VectorStoreCollection { }
+
+[Collection("Vector stores")]
 public sealed class VectorStoreTests
 {
     private static List<RagChunkPayload> Chunks(string text, int n)
@@ -275,6 +281,26 @@ public sealed class VectorStoreTests
     }
 
     [Fact]
+    public void UpgradeKeepsPopulatedDpapiLibraryAcrossRestarts()
+    {
+        string dir = Temp.Dir();
+        try
+        {
+            using (var store = new InMemorySimdVectorStore(dir))
+                store.UpsertSource("private.md", @"C:\private.md", "doc", "abc123", Chunks("private", 2));
+            using var catalog = new ModelCatalog(ModelCatalog.ResolveModelsRoot());
+            for (int i = 0; i < 2; i++)
+            {
+                using var rag = new LocalRagEngine(new OnnxEmbeddingEngine(catalog), dir);
+                Assert.Equal("fallback", rag.GetStoreHealth().Version);
+                Assert.Equal(2, rag.IndexedChunkCount);
+                Assert.Equal("private.md", Assert.Single(rag.IndexedFiles));
+            }
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
     public void NativeEpzeroStore_UnavailableWithoutDllReturnsFalseCleanly()
     {
         string dir = Temp.Dir();
@@ -307,7 +333,11 @@ public sealed class VectorStoreTests
 
             using (var store = new NativeEpzeroVectorStore(dir, dim: dim))
             {
-                // Gracefully no-op in CI when epzero_c.dll is not present.
+                if (Environment.GetEnvironmentVariable("KAIRO_REQUIRE_NATIVE") == "1")
+                {
+                    Assert.True(store.IsAvailable, store.StartError);
+                    Assert.Equal("1.4.1", store.Version);
+                }
                 if (!store.IsAvailable) return;
 
                 Assert.True(store.IsEpzeroActive);
@@ -396,6 +426,189 @@ public sealed class VectorStoreTests
                 Assert.Equal(0, reopened.ChunkCount);
                 Assert.Empty(reopened.ListSources());
             }
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("prepared", false)]
+    [InlineData("written", false)]
+    [InlineData("flushed", false)]
+    [InlineData("committed", true)]
+    [InlineData("removed", true)]
+    [InlineData("retired", true)]
+    public void NativeEpzeroStore_InterruptedReplacementKeepsOneGeneration(string point, bool committed)
+    {
+        string dir = Temp.Dir();
+        static RagChunkPayload Chunk(int i, string text)
+        {
+            var vector = new float[16];
+            vector[i] = 1;
+            return new(i, text, vector);
+        }
+        try
+        {
+            using (var store = new NativeEpzeroVectorStore(dir, 16))
+            {
+                if (Environment.GetEnvironmentVariable("KAIRO_REQUIRE_NATIVE") == "1")
+                    Assert.True(store.IsAvailable, store.StartError);
+                if (!store.IsAvailable) return;
+                store.UpsertSource("Spec.md", "", "", "old", [Chunk(0, "alpha"), Chunk(1, "beta"), Chunk(2, "gamma")]);
+                store.UpsertSource("Keep.md", "", "", "other", [Chunk(3, "persistent")]);
+                Assert.Throws<VectorStoreException>(() => store.UpsertSource("Spec.md", "", "", "invalid",
+                    [Chunk(1, "one"), Chunk(1, "duplicate")]));
+                store.ReplacementObserver = stage =>
+                {
+                    if (stage == point) throw new IOException("Simulated power interruption");
+                };
+                Assert.Throws<IOException>(() => store.UpsertSource("spec.md", "", "", "new",
+                    [Chunk(0, "delta"), Chunk(1, "epsilon")]));
+                Assert.False(store.IsAvailable);
+                Assert.Throws<VectorStoreException>(() => store.ListSources());
+                using var contender = new NativeEpzeroVectorStore(dir, 16);
+                Assert.False(contender.IsAvailable);
+                Assert.True(contender.IsBusy, contender.StartError);
+            }
+            for (int pass = 0; pass < 2; pass++)
+            {
+                using var reopened = new NativeEpzeroVectorStore(dir, 16);
+                Assert.True(reopened.IsAvailable, reopened.StartError);
+                Assert.Equal(committed ? 3 : 4, reopened.ChunkCount);
+                var sources = reopened.ListSources();
+                Assert.Equal(2, sources.Count);
+                Assert.Contains(sources, s => s.Sha256 == "other" && s.ChunkCount == 1);
+                Assert.Contains(sources, s => s.Sha256 == (committed ? "new" : "old") &&
+                    s.ChunkCount == (committed ? 2 : 3));
+                var hits = reopened.Search(Chunk(0, "").Embedding, "", topK: 8, mode: "dense").Hits;
+                Assert.Equal(committed ? new[] { "delta", "epsilon", "persistent" } :
+                    new[] { "alpha", "beta", "gamma", "persistent" }, hits.Select(h => h.Text).Order().ToArray());
+                Assert.Empty(Directory.GetFiles(dir, "kairo.replace.*"));
+            }
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void SelectiveNativeSearchFindsMinoritySourcesAcrossClients()
+    {
+        string dir = Temp.Dir();
+        try
+        {
+            using (var check = new NativeEpzeroVectorStore(dir, 16))
+            {
+                if (Environment.GetEnvironmentVariable("KAIRO_REQUIRE_NATIVE") == "1")
+                    Assert.True(check.IsAvailable, check.StartError);
+                if (!check.IsAvailable) return;
+            }
+            using var a = new NativeLibrarySessions(dir, 16);
+            using var b = new NativeLibrarySessions(dir, 16);
+            float[] Basis(int i) { var v = new float[16]; v[i] = 1; return v; }
+            a.UpsertSource("a", "a", "doc", "first", Enumerable.Range(0, 150)
+                .Select(i => new RagChunkPayload(i, "common", Basis(0))).ToArray());
+            b.UpsertSource("b", "b", "meeting", "second", [new RagChunkPayload(0, "rare", Basis(1))]);
+            Assert.Contains("unencrypted", a.GetHealth().StorageProtection);
+            Assert.Equal("rare", Assert.Single(a.Search(Basis(0), "", 1, "dense", "meeting").Hits).Text);
+            Assert.Equal("rare", Assert.Single(a.Search(null, "rare", 1, "keyword", "meeting").Hits).Text);
+            Assert.Equal("rare", Assert.Single(a.Search(Basis(0), "rare", 1, "hybrid", "meeting").Hits).Text);
+            Assert.Empty(a.Search(Basis(0), "common", 1, "hybrid", "unknown").Hits);
+            Assert.Equal(150, a.RemoveSource("a"));
+            Assert.Equal(1, b.ChunkCount);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void NativeSessionsSerializeParallelWriters()
+    {
+        string dir = Temp.Dir();
+        try
+        {
+            using (var check = new NativeEpzeroVectorStore(dir))
+            {
+                if (Environment.GetEnvironmentVariable("KAIRO_REQUIRE_NATIVE") == "1")
+                    Assert.True(check.IsAvailable, check.StartError);
+                if (!check.IsAvailable) return;
+            }
+            using var a = new NativeLibrarySessions(dir);
+            using var b = new NativeLibrarySessions(dir);
+            TwoWriters(a, b);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void NativeDocumentImportVerifiesOriginalsAndPreservesProtectedLibrary()
+    {
+        string dir = Temp.Dir();
+        try
+        {
+            using (var check = new NativeEpzeroVectorStore(Path.Combine(dir, "probe"), 16))
+            {
+                if (Environment.GetEnvironmentVariable("KAIRO_REQUIRE_NATIVE") == "1")
+                    Assert.True(check.IsAvailable, check.StartError);
+                if (!check.IsAvailable) return;
+            }
+            using var source = new InMemorySimdVectorStore(dir);
+            Assert.Contains("DPAPI", source.GetHealth().StorageProtection);
+            string path = Path.Combine(dir, "sample.md");
+            File.WriteAllText(path, "original");
+            var v = new float[16];
+            v[0] = 1;
+            string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes("original"))).ToLowerInvariant();
+            List<RagChunkPayload> Embed(string text) => [new(0, text, v)];
+            source.UpsertSource("sample.md", path, "doc", sha, Embed("original"));
+            File.WriteAllText(path, "changed");
+            Assert.Throws<VectorStoreException>(() => LocalRagEngine.ReindexDocuments(source, dir, Embed, 16));
+            string dest = Path.Combine(dir, "epzero_native_import");
+            Assert.False(Directory.Exists(dest));
+            File.WriteAllText(path, "original");
+            Assert.Equal(1, LocalRagEngine.ReindexDocuments(source, dir, Embed, 16));
+            using var target = new NativeEpzeroVectorStore(dest, 16);
+            Assert.Equal(sha, Assert.Single(target.ListSources()).Sha256);
+            Assert.Equal(1, source.ChunkCount);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void NativeEpzeroStore_DamagedMarkerStopsRecoveryUntilRestored()
+    {
+        string dir = Temp.Dir();
+        try
+        {
+            using (var store = new NativeEpzeroVectorStore(dir, 16))
+            {
+                if (Environment.GetEnvironmentVariable("KAIRO_REQUIRE_NATIVE") == "1")
+                    Assert.True(store.IsAvailable, store.StartError);
+                if (!store.IsAvailable) return;
+                var v = new float[16];
+                v[0] = 1;
+                store.UpsertSource("gone.md", "", "", "old",
+                    [new RagChunkPayload(0, "one", v), new RagChunkPayload(1, "two", v)]);
+                store.UpsertSource("keep.md", "", "", "keep", [new RagChunkPayload(0, "keep", v)]);
+                store.ReplacementObserver = stage =>
+                {
+                    if (stage == "removed") throw new IOException("Interrupted cleanup");
+                };
+                Assert.Throws<IOException>(() => store.RemoveSource("gone.md"));
+            }
+            string marker = Path.Combine(dir, "kairo.replace.committed");
+            byte[] saved = File.ReadAllBytes(marker);
+            File.WriteAllBytes(marker, saved[..^1]);
+            using (var damaged = new NativeEpzeroVectorStore(dir, 16))
+            {
+                Assert.False(damaged.IsAvailable);
+                Assert.True(damaged.RequiresRecovery);
+                Assert.Contains("Damaged", damaged.StartError);
+                Assert.Equal(saved[..^1], File.ReadAllBytes(marker));
+            }
+            File.WriteAllBytes(marker, saved);
+            using var restored = new NativeEpzeroVectorStore(dir, 16);
+            Assert.True(restored.IsAvailable, restored.StartError);
+            Assert.Equal("keep.md", Assert.Single(restored.ListSources()).SourceFile);
+            Assert.Equal(1, restored.ChunkCount);
+            Assert.False(File.Exists(marker));
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

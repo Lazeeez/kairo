@@ -91,6 +91,7 @@ public sealed class EpzeroVectorStore : IVectorStore
         var candidates = new[]
         {
             Path.Combine(AppContext.BaseDirectory, "python", "epzero_worker.py"),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "python", "epzero_worker.py")),
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "python", "epzero_worker.py")),
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "python", "epzero_worker.py")),
             Path.Combine(Directory.GetCurrentDirectory(), "python", "epzero_worker.py")
@@ -263,7 +264,7 @@ public sealed class EpzeroVectorStore : IVectorStore
             root.TryGetProperty("is_durable", out var d) && d.GetBoolean(),
             _cachedChunkCount,
             srcCount,
-            advice);
+            advice, "Windows profile permissions, unencrypted index");
     }
 
     public IReadOnlyList<RagSourceInfo> ListSources()
@@ -451,7 +452,7 @@ public sealed class InMemorySimdVectorStore : IVectorStore
     public VectorStoreHealth GetHealth() => new(
         BackendName, false, "fallback", Vector.IsHardwareAccelerated ? $"SIMD-{Vector<float>.Count}x" : "Scalar",
         Environment.MachineName, true, ChunkCount, ListSources().Count,
-        _reason ?? "Fallback active (install epzero for C++20 HNSW + WAL)");
+        _reason ?? "Fallback active (install epzero for C++20 HNSW + WAL)", "DPAPI, current Windows user");
 
     public IReadOnlyList<RagSourceInfo> ListSources() => Locked(() =>
         _chunks.GroupBy(c => c.SourceFile, StringComparer.OrdinalIgnoreCase)

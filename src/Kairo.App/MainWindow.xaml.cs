@@ -1093,9 +1093,9 @@ public partial class MainWindow : Window
         try
         {
             var pipeline = await GetLocalPipelineAsync();
-            var (files, skipped, chunks, ms) = await Task.Run(() => pipeline.Rag.IngestPathsDetailed(paths));
+            var status = await Task.Run(() => DocumentImport.Run(this, pipeline.Rag, paths));
             UpdateRagPill(pipeline.Rag);
-            MetricsFooterText.Text = $"[{pipeline.Rag.BackendName}] Indexed {files} file(s) ({skipped} unchanged skipped), {chunks} chunks in {ms:F0} ms.";
+            MetricsFooterText.Text = $"[{pipeline.Rag.BackendName}] {status}";
         }
         catch (Exception ex)
         {
