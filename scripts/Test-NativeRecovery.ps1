@@ -70,3 +70,6 @@ foreach ($stage in 'prepared', 'written', 'flushed', 'committed', 'removed', 're
         }
     }
 }
+# GitHub Actions propagates LASTEXITCODE after the script returns. The expected
+# child exit (73) has already been checked along with both reopens at each stage.
+exit 0
